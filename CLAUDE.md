@@ -85,6 +85,15 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 - Deploy de funciones (workflow): DIRIGIDO a las funciones de este repo (`--only functions:adminSetPassword,functions:notifySolicitud,functions:backupDiario,functions:backupAhora`) porque el proyecto se comparte con MedTrack. Runtime Node 22 (`functions/package.json` engines; Node 18 y 20 ya fueron dados de baja por Google — Node 20 el 30/10/2026; Node 22 se da de baja el 31/10/2028, revisar antes). Si se agrega una función nueva, sumarla a esa lista.
 - El respaldo viejo del navegador (`cima_backups`, catálogo+stock+lotes, restaurable desde Gestión) sigue como "Respaldo rápido".
 
+## Historial de precios en documentos propios (Fase 2, V6.14)
+
+- El historial vivía en el doc del catálogo y con el tope de 60 precios por insumo lo iba a llevar por encima de 1 MB (el panel proyectaba 1.222 KB). Tras la migración: `insumos_cima/supplies/historial/{supplyId}` = `{entries:[…]}` (más nuevo primero, máx. `PRICE_HIST_MAX`). El catálogo queda sin `priceHistory`.
+- Marca de migración: `insumos_cima/sistema/estado/migraciones.historialPrecios` — NUNCA en el catálogo (las versiones viejas lo reescriben entero y la borrarían).
+- En MEMORIA no cambia nada: `s.priceHistory` sigue en cada insumo (`_attachHist`), así Costos, reportes y edición del historial no se tocaron. Toda escritura sigue pasando por `_txnSupplies(fn)`: en modo migrado lee dentro de la transacción la marca y los historiales FRESCOS de los insumos que cambian (corre `fn`, detecta cambios, lee, vuelve a correr `fn`), escribe esos `historial/{id}` y el catálogo sin historial.
+- Versiones viejas: si cargan un precio después de migrar, queda "embebido" en el catálogo; se UNE (`_mergeHist`, sin duplicados) al mostrar y se pasa a su doc en el siguiente guardado de una versión nueva. Probado con 6.13 y 6.14 a la vez en el emulador.
+- Migración (`_migrateHistorialPrecios`, botón en Estado del sistema, solo admin): respaldo completo del servidor → UNA transacción (escribe todos los historiales, limpia el catálogo, pone la marca) → verificación de cada precio. Si el respaldo falla, no migra; si una escritura falla, no queda nada a medias. Re-ejecutarla no hace nada.
+- El respaldo rápido (`cima_backups`) ya no copia el historial cuando está migrado (lo tiene el respaldo del servidor).
+
 ## Lotes: número de lote + vencimiento (V6.7)
 
 - Cada lote (`cs[centro].lotes[supplyId][]`) puede tener `numeroLote` (opcional, texto del fabricante). Un lote se identifica por **vencimiento + número**: misma fecha con distinto número = lotes separados. Comparar SIEMPRE con `_loteKey()` (ignora mayúsculas y espacios), limpiar la entrada con `_cleanLote()`, mostrar con `_loteLabel()`.
