@@ -1160,7 +1160,7 @@
 })();
 
 // ─── Version ─────────────────────────────────────────────────────────────────
-const CURRENT_VERSION = "1.0.35";
+const CURRENT_VERSION = "1.0.36";
 
 // ─── PDF logo preload ────────────────────────────────────────────────────────
 let _pdfLogoB64 = null;
@@ -1192,6 +1192,12 @@ const CAT_CONFIG = {
   "Insumos Alimenticios":      {icon:"☕", color:"rgba(162,132,94,0.12)"},
 };
 
+// Fecha del día (YYYY-MM-DD) en HORA LOCAL. valueAsDate=new Date() usa UTC:
+// en Argentina, entre las 21:00 y la medianoche proponía la fecha de MAÑANA.
+function _ymdLocal(d){
+  d=d||new Date();
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+}
 let SUPPLIES = {};
 const qty = {};
 
@@ -1199,7 +1205,7 @@ let customItems = [];
 let _customSeq = 0;
 
 // ─── Init ───────────────────────────────────────────────────────────────────
-document.getElementById("fecha").valueAsDate = new Date();
+document.getElementById("fecha").value = _ymdLocal();
 renderAll();
 
 // ─── Render ─────────────────────────────────────────────────────────────────
@@ -1544,7 +1550,7 @@ function confirmClear() {
   document.getElementById("sector").value = "";
   document.getElementById("prioridad").value = "Normal";
   document.getElementById("equipo").value = "";
-  document.getElementById("fecha").valueAsDate = new Date();
+  document.getElementById("fecha").value = _ymdLocal();
   document.getElementById("searchInput").value = "";
   renderSupplies("");
   refreshStats();

@@ -62,6 +62,19 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 - Regla para cualquier listener nuevo de Firestore en estas apps: "en vivo" = `!snap.metadata.fromCache`, con `{includeMetadataChanges:true}`; sin conexión el SDK entrega resultados desde memoria (incluso "no existe") que no deben pisar datos ni contar como confirmación.
 - Para repetir la verificación: `firebase emulators:start --only firestore,auth --project medtrack-cima-3e9c1` con un `firebase.json` que apunte a `firestore.rules`, servir copias de los HTML con `firebase.firestore().useEmulator(...)`/`firebase.auth().useEmulator(...)` inyectado tras `initializeApp`, y manejar Chrome con puppeteer-core. Nunca contra la base real.
 
+## Fechas: SIEMPRE hora local (V6.11 / Pedido 1.0.36)
+
+- "Hoy" o cualquier fecha de calendario (YYYY-MM-DD) se arma con `_ymdLocal(d)` (existe en los dos HTML). **Nunca** `new Date().toISOString().slice(0,10)` ni `input.valueAsDate=new Date()`: dan la fecha en UTC y en Argentina (UTC-3), entre las 21:00 y la medianoche, devuelven MAÑANA. Bug real hasta V6.10: un pedido entregado el 30/11 22:30 quedaba con fecha 01/12 (mes equivocado en el cierre contable).
+- `toISOString()` completo sí está bien para marcas de tiempo (`creadoAt`, `ts`, `tsLocal`).
+- Los movimientos viejos cargados entre 21:00 y 23:59 NO se corrigieron automáticamente (algunos pudieron tener la fecha elegida a mano): el panel "Estado del sistema" los lista para revisar.
+
+## Monitoreo (V6.11)
+
+- Errores: `_logClientError(kind,err,extra)` guarda en `insumos_cima/sistema/errores` (sin spam: una vez por tipo+mensaje, máx. 20 por sesión; nunca lanza). Se llama solo desde `window` error/unhandledrejection, desde `_saveErrMsg`/`_txnErrorMsg` (todo "NO se guardó") y desde los listeners de supplies/centros. Los errores de scripts de otro origen llegan como "Script error." y se descartan a propósito.
+- Dispositivos: `_heartbeat()` al iniciar sesión y cada 6 h → `insumos_cima/sistema/dispositivos/{deviceId}` (usuario, versión, tipo de dispositivo). `deviceId` vive en `localStorage` (`cima_device_id`).
+- Panel admin "🩺 Estado del sistema" (`openSystemStatus`, menú lateral): tamaño de cada documento vs 1 MB + proyección del catálogo con historial de precios lleno (`_suppliesProjection`), último respaldo (busca por fecha día a día; no usar orden descendente por id, el emulador no lo soporta), dispositivos/versiones, errores recientes (con limpieza > 30 días), volumen y movimientos nocturnos a revisar (`_suspectNightMovs`).
+- Todo va bajo `insumos_cima/`, que `firestore.rules` ya cubre: no hizo falta cambiar reglas.
+
 ## Lotes: número de lote + vencimiento (V6.7)
 
 - Cada lote (`cs[centro].lotes[supplyId][]`) puede tener `numeroLote` (opcional, texto del fabricante). Un lote se identifica por **vencimiento + número**: misma fecha con distinto número = lotes separados. Comparar SIEMPRE con `_loteKey()` (ignora mayúsculas y espacios), limpiar la entrada con `_cleanLote()`, mostrar con `_loteLabel()`.
