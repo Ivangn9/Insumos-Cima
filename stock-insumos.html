@@ -2648,7 +2648,7 @@
 
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.12";
+const APP_VERSION = "6.13";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -9535,12 +9535,22 @@ async function openSystemStatus(){
     }else{
       const x=st.data(); const when=x.ts&&x.ts.toDate?x.ts.toDate():null;
       const horas=when?(Date.now()-when.getTime())/3600000:999;
+      const ini=x.inicio&&x.inicio.toDate?x.inicio.toDate():null;
+      const minCurso=ini?(Date.now()-ini.getTime())/60000:0;
+      if(x.enCurso){
+        // Marcado "en curso" al empezar: si pasan más de 15 min sin terminar, se cortó
+        pill=minCurso<15?`<span class="sys-pill sys-warn">en curso</span>`:`<span class="sys-pill sys-bad">SE CORTÓ</span>`;
+        cuerpo=`<div class="sys-row"><span class="k">${minCurso<15?"Respaldo en curso":"Último intento sin terminar"}</span><span class="v">empezó ${escHtml(ini?ini.toLocaleString("es-AR"):"—")} · ${escHtml(_agoLabel(ini))}</span></div>`
+          +(minCurso<15?`<div class="sys-note">Puede tardar unos minutos. Tocá ↻ Actualizar para ver el resultado.</div>`:`<div class="sys-note" style="color:#c0271f">El respaldo empezó pero no terminó (probablemente superó el tiempo máximo). Avisá para revisarlo.</div>`)
+          +(x.ok&&x.fecha?`<div class="sys-note">Último respaldo completo anterior: ${escHtml(fmtDate(x.fecha))}.</div>`:"");
+      }else{
       pill=!x.ok?`<span class="sys-pill sys-bad">FALLÓ</span>`:horas<=30?`<span class="sys-pill sys-ok">OK</span>`:`<span class="sys-pill sys-bad">atrasado</span>`;
       cuerpo=x.ok
         ?`<div class="sys-row"><span class="k">Último respaldo completo</span><span class="v">${escHtml(when?when.toLocaleString("es-AR"):x.fecha||"—")} · ${escHtml(_agoLabel(when))}</span></div>
           <div class="sys-row"><span class="k">Contenido</span><span class="v">${(x.docs||0).toLocaleString("es-AR")} documentos · ${_kb(x.bytes||0)} comprimido</span></div>
           <div class="sys-note">Incluye todo: catálogo, sucursales, movimientos, lotes, pedidos, entregas, prácticas, usuarios y auditoría. Se guardan los últimos ${x.retencionDias||60} días.${x.origen==="manual"?" (último: manual)":""}</div>`
         :`<div class="sys-row"><span class="k">Último intento</span><span class="v">${escHtml(when?when.toLocaleString("es-AR"):"—")}</span></div><div class="sys-note" style="color:#c0271f">${escHtml(x.error||"")}</div>`;
+      }
     }
     html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo del servidor ${pill}</div>${cuerpo}
       <button class="btn btn-secondary" id="sysBackupNowBtn" style="margin-top:6px;padding:6px 12px;font-size:.8rem" onclick="_sysBackupNow()">Hacer respaldo ahora</button></div>`;
@@ -9621,7 +9631,8 @@ async function _sysBackupNow(){
     toast("✓ Respaldo completo: "+(d.docs||0).toLocaleString("es-AR")+" documentos · "+_kb(d.bytes||0));
   }catch(e){
     console.warn("[backupAhora]",e);
-    toast("⚠️ El respaldo NO se completó: "+((e&&e.message)||e));
+    _logClientError("backup",e,"código: "+((e&&e.code)||"?")); // queda en "Errores recientes" del panel
+    toast("⚠️ El respaldo NO se completó: "+((e&&e.message)||e)+(e&&e.code?" ("+e.code+")":""));
   }
   openSystemStatus();
 }
