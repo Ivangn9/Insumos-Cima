@@ -81,7 +81,7 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 - Bucket: el de `FIREBASE_CONFIG`; si no viniera, `medtrack-cima-3e9c1.firebasestorage.app` (`_bucketName()`).
 - En el código de funciones, los tipos de Firestore se importan de `firebase-admin/firestore` (`FieldValue`, `Timestamp`…): a través de `admin.firestore.X` llegan vacíos en el emulador.
 - Restaurar: `cd functions && npm install && GOOGLE_APPLICATION_CREDENTIALS=clave.json node ../tools/restaurar-respaldo.js ARCHIVO.json.gz` → por defecto SOLO SIMULA; `--escribir` restaura; `--solo=insumos_cima/center_GN` restaura solo ese camino. Probado en emulador: respaldo → base vacía → restauración idéntica.
-- Deploy de funciones (workflow): DIRIGIDO a las funciones de este repo (`--only functions:adminSetPassword,functions:notifySolicitud,functions:backupDiario,functions:backupAhora`) porque el proyecto se comparte con MedTrack; Node 20. Si se agrega una función nueva, sumarla a esa lista.
+- Deploy de funciones (workflow): DIRIGIDO a las funciones de este repo (`--only functions:adminSetPassword,functions:notifySolicitud,functions:backupDiario,functions:backupAhora`) porque el proyecto se comparte con MedTrack. Runtime Node 22 (`functions/package.json` engines; Node 18 y 20 ya fueron dados de baja por Google — Node 20 el 30/10/2026; Node 22 se da de baja el 31/10/2028, revisar antes). Si se agrega una función nueva, sumarla a esa lista.
 - El respaldo viejo del navegador (`cima_backups`, catálogo+stock+lotes, restaurable desde Gestión) sigue como "Respaldo rápido".
 
 ## Lotes: número de lote + vencimiento (V6.7)
