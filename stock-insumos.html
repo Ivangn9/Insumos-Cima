@@ -2648,7 +2648,7 @@
 
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.13";
+const APP_VERSION = "6.14";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -3005,8 +3005,8 @@ let currentUser = null, isAdmin = false, _lastUsers = [];
 let _unsubSupplies, _unsubGN, _unsubSarm, _unsubUsers, _unsubSolicitudes, _unsubPrac, _unsubPracMes;
 let _unsubMovGN=null, _unsubMovSarm=null;
 function _stopListeners(){
-  [_unsubSupplies,_unsubGN,_unsubSarm,_unsubUsers,_unsubSolicitudes,_unsubPrac,_unsubPracMes,_unsubMovGN,_unsubMovSarm].forEach(u=>{ if(u) try{u();}catch(e){} });
-  _unsubSupplies=_unsubGN=_unsubSarm=_unsubUsers=_unsubSolicitudes=_unsubPrac=_unsubPracMes=_unsubMovGN=_unsubMovSarm=null;
+  [_unsubSupplies,_unsubGN,_unsubSarm,_unsubUsers,_unsubSolicitudes,_unsubPrac,_unsubPracMes,_unsubMovGN,_unsubMovSarm,_unsubHist,_unsubMigr].forEach(u=>{ if(u) try{u();}catch(e){} });
+  _unsubSupplies=_unsubGN=_unsubSarm=_unsubUsers=_unsubSolicitudes=_unsubPrac=_unsubPracMes=_unsubMovGN=_unsubMovSarm=_unsubHist=_unsubMigr=null;
 }
 // Se activa solo, la primera vez que el doc del centro llega con
 // movementsMigrated:true — alimenta cs[center].movements desde la
@@ -3086,21 +3086,90 @@ function _markLoaded(key, snap){
 // puede lanzar un error para abortar. Firestore puede reintentar la
 // transacción, así que fn NO debe tener efectos fuera de `data`.
 const SUPPLIES_MAX_KB=950;
+// ─── Historial de precios en documentos propios (Fase 2, V6.14) ──────────
+// El historial de precios vivía DENTRO del documento del catálogo y, al
+// llenarse (hasta PRICE_HIST_MAX precios por insumo), lo iba a llevar por
+// encima del límite de 1 MB de Firestore. Tras la migración (botón en
+// "Estado del sistema"), cada insumo tiene su documento
+// insumos_cima/supplies/historial/{id} = {entries:[…]} (más nuevo primero).
+// En MEMORIA nada cambia: s.priceHistory sigue estando en cada insumo, así
+// que Costos, reportes y edición del historial no se tocaron.
+// La marca "ya migrado" vive en insumos_cima/sistema/estado/migraciones y NO
+// en el catálogo: las versiones viejas reescriben el catálogo entero y la
+// borrarían. Si una versión vieja carga un precio después de migrar, queda
+// "embebido" en el catálogo: se FUSIONA con el historial (sin duplicados) al
+// mostrarlo y se pasa a su documento en el siguiente guardado.
+const HIST_COL=()=>_db.collection(DB_COL).doc("supplies").collection("historial");
+const MIGR_DOC=()=>_db.collection(DB_COL).doc("sistema").collection("estado").doc("migraciones");
+let _histMigrated=false;  // ¿el historial ya vive en documentos propios?
+let _priceHist={};        // supplyId → entries (de historial/{id})
+let _unsubHist=null, _unsubMigr=null;
+function _histKey(h){ return (h&&h.ts||"")+"|"+(h&&h.date||"")+"|"+(h&&h.price)+"|"+(h&&h.origin||""); }
+// Une dos historiales sin duplicados, conservando el orden (el primero va
+// adelante: es el más nuevo). Tope PRICE_HIST_MAX.
+function _mergeHist(a,b){
+  const seen=new Set(), out=[];
+  [].concat(a||[],b||[]).forEach(h=>{ const k=_histKey(h); if(!seen.has(k)){ seen.add(k); out.push(h); } });
+  return out.slice(0,PRICE_HIST_MAX);
+}
+// Pone en cada insumo (en memoria) su historial: el de su documento + lo que
+// haya quedado embebido en el catálogo por una versión vieja.
+function _attachHist(list){
+  if(!_histMigrated) return;
+  (list||[]).forEach(s=>{
+    const emb=s.__embHist!==undefined?s.__embHist:s.priceHistory;
+    s.__embHist=emb&&emb.length?emb:[];
+    s.priceHistory=s.__embHist.length?_mergeHist(s.__embHist,_priceHist[s.id]):(_priceHist[s.id]||[]).slice();
+  });
+}
+function _rerenderPriceViews(){
+  try{
+    if(currentTab==="costos"){ if(_costosDetailId) openCostosDetail(_costosDetailId); else renderCostos(); }
+  }catch(e){}
+}
+function _startHistListeners(){
+  if(_unsubMigr) return;
+  _unsubMigr=MIGR_DOC().onSnapshot(snap=>{
+    const m=!!(snap.exists&&snap.data().historialPrecios===true);
+    if(m&&!_unsubHist){
+      _unsubHist=HIST_COL().onSnapshot(hs=>{
+        const map={}; hs.docs.forEach(d=>{ map[d.id]=d.data().entries||[]; });
+        _priceHist=map; _histMigrated=true; _attachHist(supplies); _rerenderPriceViews();
+      },e=>{ console.warn("[historial]",e); _logClientError("listener",e,"historial"); });
+    }
+  },e=>{ console.warn("[migraciones]",e); _logClientError("listener",e,"migraciones"); });
+}
 function _txnSupplies(fn){
   const ref=_db.collection(DB_COL).doc("supplies");
-  return _db.runTransaction(function(txn){
-    return txn.get(ref).then(function(snap){
-      const raw=snap.exists?snap.data():null;
-      // Nunca escribir un catálogo armado desde cero: si el servidor no
-      // devuelve datos, algo anda mal y escribir arrasaría con todo.
-      if(!raw||!Array.isArray(raw.data)||!raw.data.length)
-        throw Object.assign(new Error("no se pudo leer el catálogo del servidor"),{code:"supplies-missing"});
+  const mref=MIGR_DOC();
+  return _db.runTransaction(async function(txn){
+    const [snap,msnap]=await Promise.all([txn.get(ref),txn.get(mref)]);
+    const raw=snap.exists?snap.data():null;
+    // Nunca escribir un catálogo armado desde cero: si el servidor no
+    // devuelve datos, algo anda mal y escribir arrasaría con todo.
+    if(!raw||!Array.isArray(raw.data)||!raw.data.length)
+      throw Object.assign(new Error("no se pudo leer el catálogo del servidor"),{code:"supplies-missing"});
+    const migrated=!!(msnap.exists&&msnap.data().historialPrecios===true);
+    // Copia fresca del catálogo; si el historial está migrado, a cada insumo
+    // se le pone su historial: fresco (leído en ESTA transacción) para los que
+    // cambian, el de memoria para el resto (solo se usa para comparar).
+    const build=function(fresh){
       const data={supplies:JSON.parse(JSON.stringify(raw.data)),suppliers:JSON.parse(JSON.stringify(raw.suppliers||[]))};
       // Mismo criterio que _applySuppliesSnapshot: los insumos del catálogo
       // base que falten en el doc se agregan (persist() hacía lo mismo).
       buildDefaultSupplies().forEach(function(def){
         if(!data.supplies.find(function(s){return s.id===def.id;})) data.supplies.push(def);
       });
+      if(migrated) data.supplies.forEach(function(s){
+        const emb=s.priceHistory&&s.priceHistory.length?s.priceHistory:null;
+        const base=fresh.has(s.id)?fresh.get(s.id):(_priceHist[s.id]||[]);
+        s.priceHistory=emb?_mergeHist(emb,base):JSON.parse(JSON.stringify(base));
+        if(emb) s.__emb=true; // quedó embebido por una versión vieja: hay que pasarlo a su documento
+      });
+      return data;
+    };
+    if(!migrated){
+      const data=build(new Map());
       fn(data);
       const payload={data:data.supplies,suppliers:data.suppliers};
       const kb=Math.round(JSON.stringify(payload).length/1024);
@@ -3108,8 +3177,38 @@ function _txnSupplies(fn){
         throw Object.assign(new Error("el catálogo ocuparía ~"+kb+"KB y supera el límite de 1MB de Firestore"),{code:"supplies-too-large"});
       txn.set(ref,payload);
       return data;
-    });
+    }
+    // Migrado: se corre fn, se ven qué historiales cambian, se leen FRESCOS
+    // esos documentos y se vuelve a correr fn sobre ellos (fn es pura sobre
+    // data, como en cualquier reintento de transacción).
+    const fresh=new Map(); let data, changed=[];
+    for(let round=0;round<3;round++){
+      data=build(fresh);
+      const before=new Map(data.supplies.map(function(s){return [s.id,JSON.stringify(s.priceHistory||[])];}));
+      fn(data);
+      changed=data.supplies.filter(function(s){ return s.__emb||before.get(s.id)!==JSON.stringify(s.priceHistory||[]); }).map(function(s){return s.id;});
+      const missing=changed.filter(function(id){return !fresh.has(id);});
+      if(!missing.length) break;
+      const hs=await Promise.all(missing.map(function(id){return txn.get(HIST_COL().doc(id));}));
+      hs.forEach(function(h,i){ fresh.set(missing[i],h.exists?(h.data().entries||[]):[]); });
+    }
+    if(changed.length>450) throw Object.assign(new Error("demasiados historiales para un solo guardado ("+changed.length+")"),{code:"too-many"});
+    const histWrites=[];
+    data.supplies.forEach(function(s){ if(changed.indexOf(s.id)>=0) histWrites.push([s.id,(s.priceHistory||[]).slice(0,PRICE_HIST_MAX)]); delete s.__emb; });
+    const payload={data:data.supplies.map(function(s){ const c=Object.assign({},s); delete c.priceHistory; delete c.__embHist; return c; }),suppliers:data.suppliers};
+    const kb=Math.round(JSON.stringify(payload).length/1024);
+    if(kb>SUPPLIES_MAX_KB)
+      throw Object.assign(new Error("el catálogo ocuparía ~"+kb+"KB y supera el límite de 1MB de Firestore"),{code:"supplies-too-large"});
+    txn.set(ref,payload);
+    histWrites.forEach(function(w){ txn.set(HIST_COL().doc(w[0]),{entries:w[1],updated:new Date().toISOString()}); });
+    data.__hist=histWrites;
+    return data;
   }).then(function(data){
+    const mig=!!data.__hist;
+    if(mig){ data.__hist.forEach(function(w){ _priceHist[w[0]]=w[1]; }); delete data.__hist; }
+    // Migrado: lo que quedó en memoria ya es el historial unificado (nada
+    // "embebido" pendiente); sin migrar, no se usa la marca.
+    data.supplies.forEach(function(s){ if(mig) s.__embHist=[]; else delete s.__embHist; });
     supplies=data.supplies; suppliers=data.suppliers;
     return data;
   });
@@ -5944,6 +6043,7 @@ function _applySuppliesSnapshot(snap){
     buildDefaultSupplies().forEach(def=>{
       if(!supplies.find(s=>s.id===def.id)) supplies.push(def);
     });
+    _attachHist(supplies); // historial en documentos propios (si ya se migró)
   }
   CENTERS.forEach(c=>{
     if(!cs[c]) cs[c]={stock:{},movements:[],lotes:{}};
@@ -5968,6 +6068,7 @@ function startListeners(){
   // desde la segunda vez que se abría la app (bug real reportado: "edito en
   // Stock, cierro la app y no se guardó nada"). Con este flag llega el
   // snapshot de confirmación del servidor y se habilitan las escrituras.
+  _startHistListeners();
   _unsubSupplies = _db.collection(DB_COL).doc("supplies").onSnapshot({includeMetadataChanges:true},
     snap=>_applySuppliesSnapshot(snap),
     e=>{ console.error("[Listener supplies]",e); _logClientError('listener',e,'supplies'); toast("⚠️ Error cargando insumos: "+(e.message||e)); });
@@ -9516,11 +9617,23 @@ async function openSystemStatus(){
       const b=sn.exists?_docBytes(sn.data()):0; const bar=_sizeBar(b); if(bar.pct>=60) alerta=true;
       rows+=`<div class="sys-row" style="flex-wrap:wrap"><span class="k">${escHtml(ids[i])}</span><span class="v">${_kb(b)} <span class="sys-pill ${bar.cls}">${bar.pct.toFixed(0)}%</span></span><div style="flex-basis:100%">${bar.html}</div></div>`;
     });
-    const sup=snaps[0].exists?_suppliesProjection(snaps[0].data()):null;
+    const sup=snaps[0].exists&&!_histMigrated?_suppliesProjection(snaps[0].data()):null;
     let proy="";
-    if(sup){
+    if(_histMigrated){
+      const hs=await HIST_COL().get({source:"server"});
+      let maxB=0,reg=0; hs.docs.forEach(d=>{ maxB=Math.max(maxB,_docBytes(d.data())); reg+=(d.data().entries||[]).length; });
+      proy=`<div class="sys-note" style="margin-top:10px"><b>Historial de precios:</b> en documentos propios <span class="sys-pill sys-ok">migrado</span> — ${hs.size} insumos, ${reg} precios; el más grande ocupa ${_kb(maxB)} (${(maxB/DOC_LIMIT_BYTES*100).toFixed(1)}% del límite). El catálogo ya no crece con los precios.</div>`;
+    }else if(sup){
       const pb=_sizeBar(sup.proyectado);
-      proy=`<div class="sys-note" style="margin-top:10px"><b>Proyección del catálogo:</b> hoy ${_kb(sup.actual)} con ${sup.insumos} insumos y ${sup.registros} precios históricos. Si cada insumo llega a ${PRICE_HIST_MAX} precios: <b>${_kb(sup.proyectado)}</b> <span class="sys-pill ${pb.cls}">${pb.pct.toFixed(0)}% del límite</span>${pb.pct>=100?" — superaría el límite y el catálogo dejaría de poder editarse.":""}</div>`;
+      const hace24=Date.now()-86400000;
+      let viejos=[];
+      try{
+        const dv=await SYS_DOC().collection("dispositivos").get({source:"server"});
+        viejos=dv.docs.map(d=>d.data()).filter(x=>{ const t=x.lastSeen&&x.lastSeen.toDate?x.lastSeen.toDate().getTime():0; return t>hace24&&x.version&&_versionIsNewer(APP_VERSION,x.version); });
+      }catch(e){}
+      proy=`<div class="sys-note" style="margin-top:10px"><b>Proyección del catálogo:</b> hoy ${_kb(sup.actual)} con ${sup.insumos} insumos y ${sup.registros} precios históricos. Si cada insumo llega a ${PRICE_HIST_MAX} precios: <b>${_kb(sup.proyectado)}</b> <span class="sys-pill ${pb.cls}">${pb.pct.toFixed(0)}% del límite</span>${pb.pct>=100?" — superaría el límite y el catálogo dejaría de poder editarse.":""}</div>
+      <div class="sys-note"><b>Solución:</b> mover el historial de precios a documentos propios (uno por insumo). Primero se hace un respaldo completo; después todo se mueve en una sola operación (o todo o nada) y se verifica que no falte ningún precio.${viejos.length?`<br><span style="color:#b86e00">⚠️ Hay ${viejos.length} dispositivo(s) con versión anterior en las últimas 24 h (${escHtml(viejos.map(v=>v.user+" V"+v.version).join(", "))}). No se pierde nada si cargan precios, pero conviene que actualicen.</span>`:""}</div>
+      <button class="btn btn-primary" id="sysMigrBtn" style="padding:6px 12px;font-size:.8rem" onclick="openConfirm('Mover historial de precios','Se hará un respaldo completo y luego se moverá el historial de precios de todos los insumos a documentos propios, verificando que no falte ninguno. ¿Continuar?',_migrateHistorialPrecios)">Mover historial de precios</button>`;
     }
     html+=`<div class="sys-sec"><div class="rep-section-label">Almacenamiento <span class="sys-pill ${alerta?"sys-warn":"sys-ok"}">${alerta?"revisar":"OK"}</span></div>
       <div class="sys-note">Firestore no admite documentos de más de 1 MB. Si uno se acerca al límite, los guardados en él empiezan a fallar.</div>${rows}${proy}</div>`;
@@ -9620,6 +9733,55 @@ async function openSystemStatus(){
   }
   body.innerHTML=html;
 }
+// Migración del historial de precios a documentos propios. Pasos:
+//  1) respaldo completo del servidor (si falla, no se migra nada);
+//  2) UNA transacción: escribe historial/{id} de cada insumo y limpia el
+//     catálogo, y marca sistema/estado/migraciones. O todo o nada;
+//  3) verifica que cada precio original esté en su documento.
+async function _migrateHistorialPrecios(){
+  if(!isAdmin) return;
+  const btn=document.getElementById("sysMigrBtn");
+  const busy=t=>{ if(btn){ btn.disabled=true; btn.textContent=t; } };
+  try{
+    busy("1/3 · Respaldo completo…");
+    await _functions.httpsCallable("backupAhora",{timeout:540000})({});
+    busy("2/3 · Moviendo el historial…");
+    const ref=_db.collection(DB_COL).doc("supplies"), mref=MIGR_DOC();
+    const res=await _db.runTransaction(async function(txn){
+      const [snap,msnap]=await Promise.all([txn.get(ref),txn.get(mref)]);
+      if(msnap.exists&&msnap.data().historialPrecios===true) return {ya:true};
+      const raw=snap.exists?snap.data():null;
+      if(!raw||!Array.isArray(raw.data)||!raw.data.length) throw Object.assign(new Error("no se pudo leer el catálogo del servidor"),{code:"supplies-missing"});
+      const conHist=raw.data.filter(x=>Array.isArray(x.priceHistory)&&x.priceHistory.length);
+      if(conHist.length>450) throw new Error("demasiados insumos con historial para una sola transacción ("+conHist.length+")");
+      const prev=await Promise.all(conHist.map(x=>txn.get(HIST_COL().doc(x.id))));
+      const orig={}; let total=0;
+      conHist.forEach((x,i)=>{
+        orig[x.id]=x.priceHistory.map(_histKey); total+=x.priceHistory.length;
+        const ya=prev[i].exists?(prev[i].data().entries||[]):[];
+        txn.set(HIST_COL().doc(x.id),{entries:_mergeHist(x.priceHistory,ya),updated:new Date().toISOString(),migradoDesdeCatalogo:true});
+      });
+      txn.set(ref,Object.assign({},raw,{data:raw.data.map(x=>{ const c=Object.assign({},x); delete c.priceHistory; return c; })}));
+      txn.set(mref,{historialPrecios:true,fecha:firebase.firestore.FieldValue.serverTimestamp(),por:currentUser.email,insumosConHistorial:conHist.length,registros:total},{merge:true});
+      return {orig,total,insumos:conHist.length};
+    });
+    if(res.ya){ toast("ℹ️ El historial ya estaba migrado"); openSystemStatus(); return; }
+    busy("3/3 · Verificando…");
+    const hs=await HIST_COL().get({source:"server"});
+    const map={}; hs.docs.forEach(d=>{ map[d.id]=(d.data().entries||[]).map(_histKey); });
+    const faltan=Object.keys(res.orig).reduce((a,id)=>a+res.orig[id].filter(k=>!(map[id]||[]).includes(k)).length,0);
+    const cat=await _db.collection(DB_COL).doc("supplies").get({source:"server"});
+    const quedaEmbebido=(cat.data().data||[]).some(x=>x.priceHistory&&x.priceHistory.length);
+    if(faltan||quedaEmbebido) throw new Error("verificación: "+faltan+" precio(s) sin encontrar"+(quedaEmbebido?" y quedó historial en el catálogo":"")+" — avisá antes de seguir (hay respaldo completo de hoy)");
+    _auditLog("historial_migrado","Historial de precios movido a documentos propios: "+res.insumos+" insumos, "+res.total+" precios",null,{insumos:res.insumos,registros:res.total});
+    toast("✓ Historial migrado y verificado: "+res.total+" precios de "+res.insumos+" insumos");
+  }catch(e){
+    console.warn("[migración historial]",e);
+    _logClientError("migracion",e);
+    toast("⚠️ La migración NO se hizo: "+((e&&e.message)||e));
+  }
+  openSystemStatus();
+}
 // Respaldo completo en el servidor, a pedido (Cloud Function backupAhora)
 async function _sysBackupNow(){
   if(!isAdmin) return;
@@ -9694,7 +9856,9 @@ async function _takeSnapshot(dateStr){
   if(!_db||!supplies.length) return;
   if(!_dataReady){ console.warn('[Backup] Abortado — datos aún cargando'); return; }
   const data={
-    supplies,
+    // Con el historial migrado, el respaldo rápido NO lo copia (lo tiene el
+    // respaldo del servidor): así este documento tampoco crece hacia 1 MB.
+    supplies: _histMigrated ? supplies.map(x=>{ const c=Object.assign({},x); delete c.priceHistory; delete c.__embHist; return c; }) : supplies,
     suppliers,
     center_GN: _centerForBackup(cs.GN),
     center_Sarmiento: _centerForBackup(cs.Sarmiento),
