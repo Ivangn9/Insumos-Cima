@@ -75,6 +75,15 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 - Panel admin "🩺 Estado del sistema" (`openSystemStatus`, menú lateral): tamaño de cada documento vs 1 MB + proyección del catálogo con historial de precios lleno (`_suppliesProjection`), último respaldo (busca por fecha día a día; no usar orden descendente por id, el emulador no lo soporta), dispositivos/versiones, errores recientes (con limpieza > 30 días), volumen y movimientos nocturnos a revisar (`_suspectNightMovs`).
 - Todo va bajo `insumos_cima/`, que `firestore.rules` ya cubre: no hizo falta cambiar reglas.
 
+## Respaldo en el servidor (Fase 2, V6.12)
+
+- Cloud Function `backupDiario` (todos los días 03:00 hora argentina) y `backupAhora` (callable, solo admin, botón "Hacer respaldo ahora" del panel). Exportan TODO `insumos_cima` (con subcolecciones: movimientos, pedidos con firma, entregas, sistema), `insumos_users` y `cima_audit` — NO las colecciones de MedTrack — a Storage: `respaldos-insumos/AAAA-MM-DD.json.gz` (fecha argentina). Retención 60 días. Estado en `insumos_cima/sistema/estado/backupServidor` (lo muestra el panel); si falla, también va a `insumos_cima/sistema/errores`. Solo lee: nunca modifica datos.
+- Bucket: el de `FIREBASE_CONFIG`; si no viniera, `medtrack-cima-3e9c1.firebasestorage.app` (`_bucketName()`).
+- En el código de funciones, los tipos de Firestore se importan de `firebase-admin/firestore` (`FieldValue`, `Timestamp`…): a través de `admin.firestore.X` llegan vacíos en el emulador.
+- Restaurar: `cd functions && npm install && GOOGLE_APPLICATION_CREDENTIALS=clave.json node ../tools/restaurar-respaldo.js ARCHIVO.json.gz` → por defecto SOLO SIMULA; `--escribir` restaura; `--solo=insumos_cima/center_GN` restaura solo ese camino. Probado en emulador: respaldo → base vacía → restauración idéntica.
+- Deploy de funciones (workflow): DIRIGIDO a las funciones de este repo (`--only functions:adminSetPassword,functions:notifySolicitud,functions:backupDiario,functions:backupAhora`) porque el proyecto se comparte con MedTrack; Node 20. Si se agrega una función nueva, sumarla a esa lista.
+- El respaldo viejo del navegador (`cima_backups`, catálogo+stock+lotes, restaurable desde Gestión) sigue como "Respaldo rápido".
+
 ## Lotes: número de lote + vencimiento (V6.7)
 
 - Cada lote (`cs[centro].lotes[supplyId][]`) puede tener `numeroLote` (opcional, texto del fabricante). Un lote se identifica por **vencimiento + número**: misma fecha con distinto número = lotes separados. Comparar SIEMPRE con `_loteKey()` (ignora mayúsculas y espacios), limpiar la entrada con `_cleanLote()`, mostrar con `_loteLabel()`.
