@@ -1,5 +1,5 @@
 {
-  "version": "1.0.35",
+  "version": "1.0.36",
   "date": "2026-12-01",
-  "changelog": "El catálogo se mantiene siempre sincronizado con Stock: reconexión automática y aviso si se muestra la lista guardada"
+  "changelog": "La fecha del pedido usa la hora local (de noche proponía la fecha de mañana)"
 }

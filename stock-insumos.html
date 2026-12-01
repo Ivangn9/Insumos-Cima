@@ -599,6 +599,22 @@
     .mp-pills { display:flex; flex-wrap:wrap; gap:6px; }
     .mp-summary { margin-top:4px; padding:10px 14px; border-radius:var(--r-md); background:rgba(0,113,227,.08); color:var(--accent); font-size:.82rem; font-weight:650; }
     .mp-summary.warn { background:rgba(255,59,48,.10); color:#c0271f; }
+    /* Panel "Estado del sistema" (admin) */
+    .sys-sec { margin-bottom:18px; }
+    .sys-note { font-size:.74rem; color:var(--text3); margin:2px 0 8px; line-height:1.4; }
+    .sys-row { display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid rgba(120,120,128,.14); font-size:.82rem; }
+    .sys-row:last-child { border-bottom:none; }
+    .sys-row .k { flex:1; min-width:0; color:var(--text); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .sys-row .v { flex-shrink:0; color:var(--text2); font-weight:650; font-variant-numeric:tabular-nums; }
+    .sys-bar { height:6px; border-radius:3px; background:rgba(0,0,0,.08); overflow:hidden; margin-top:4px; }
+    .sys-bar > i { display:block; height:100%; border-radius:3px; }
+    .sys-pill { display:inline-block; font-size:.68rem; font-weight:750; padding:1px 7px; border-radius:10px; }
+    .sys-ok { background:rgba(52,199,89,.14); color:#1a8a38; }
+    .sys-warn { background:rgba(255,149,0,.16); color:#b86e00; }
+    .sys-bad { background:rgba(255,59,48,.14); color:#c0271f; }
+    .sys-err { padding:8px 0; border-bottom:1px solid rgba(120,120,128,.14); font-size:.78rem; }
+    .sys-err .m { color:var(--text); font-weight:600; word-break:break-word; }
+    .sys-err .meta { color:var(--text3); font-size:.7rem; margin-top:2px; }
     .modal-footer { display: flex; gap: 8px; padding: 16px 24px 0; }
     .modal-footer .btn { flex: 1; justify-content: center; }
 
@@ -1476,6 +1492,10 @@
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><circle cx="8" cy="7" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M2 17c0-3.3 2.7-6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M14 12v6M11 15h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
       Gestión de usuarios
     </button>
+    <button class="sb-admin-btn" id="sbSysBtn" onclick="openSystemStatus()" style="display:none">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M2 10h3.5l2-5 3 10 2-5H18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Estado del sistema
+    </button>
     <div class="sb-sep" style="margin:8px 0" id="sbAdminSep" style="display:none"></div>
     <div id="sbBackupStatus" style="display:none;align-items:center;font-size:.72rem;color:var(--text3);margin-bottom:6px;gap:4px">
       <span class="backup-status-dot ok" id="sbBackupDot"></span>
@@ -2087,6 +2107,21 @@
 </div>
 
 <!-- ─── Modal Editar Lote ──────────────────────────────────────────────── -->
+<!-- ─── Estado del sistema (admin) ─────────────────────────────────────── -->
+<div class="modal-overlay" id="sysModal" onclick="closeSystemStatus(event)" style="z-index:400"><!-- por encima del menú lateral (z 300): se abre desde ahí -->
+  <div class="modal-sheet" onclick="event.stopPropagation()" style="max-width:760px">
+    <div class="modal-handle"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:0 24px;margin-bottom:6px">
+      <div class="modal-title" style="padding:0;margin:0">🩺 Estado del sistema</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn btn-secondary" style="padding:6px 12px;font-size:.8rem" onclick="openSystemStatus()">↻ Actualizar</button>
+        <button class="modal-close-btn" onclick="closeSystemStatus()">✕</button>
+      </div>
+    </div>
+    <div class="modal-body" id="sysBody"></div>
+  </div>
+</div>
+
 <!-- ─── Opciones del PDF de Entradas y Salidas (Control Contable) ─────── -->
 <div class="modal-overlay" id="movsPdfModal" onclick="closeMovsPdfModal(event)">
   <div class="modal-sheet" onclick="event.stopPropagation()" style="max-width:560px">
@@ -2613,7 +2648,7 @@
 
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.10";
+const APP_VERSION = "6.11";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -3089,6 +3124,7 @@ function _txnSupply(data,id){
 // Mensaje de error unificado para cualquier guardado: siempre deja claro
 // que el cambio NO quedó guardado, y por qué cuando se sabe.
 function _saveErrMsg(e){
+  _logClientError('guardado',e); // todo "NO se guardó" queda registrado para el panel de Estado del sistema
   const code=(e&&e.code)||'';
   if(code==='permission-denied') return "⚠️ No se guardó: tu usuario no tiene permiso de escritura.";
   if(code==='unavailable'||code==='deadline-exceeded'||code==='cancelled'||code==='failed-precondition')
@@ -3479,13 +3515,13 @@ function setChartCenter2(c,btn){
 }
 function renderSalidasChart(){
   const labels=[],now=new Date();
-  for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);labels.push(fmtDateShort(d.toISOString().slice(0,10)));}
+  for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);labels.push(fmtDateShort(_ymdLocal(d)));}
   const ctx=document.getElementById("chartSalidasDia")?.getContext("2d"); if(!ctx)return;
   if(_charts.sd)_charts.sd.destroy();
   if(chartCenter==="ambos"){
     const dGN=[],dSarm=[];
     for(let i=chartDays-1;i>=0;i--){
-      const d=new Date(now);d.setDate(d.getDate()-i);const key=d.toISOString().slice(0,10);
+      const d=new Date(now);d.setDate(d.getDate()-i);const key=_ymdLocal(d);
       dGN.push((cs.GN.movements||[]).filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));
       dSarm.push((cs.Sarmiento.movements||[]).filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));
     }
@@ -3496,7 +3532,7 @@ function renderSalidasChart(){
   }else{
     const movs=(cs[chartCenter]?.movements)||[];
     const data=[];
-    for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);const key=d.toISOString().slice(0,10);data.push(movs.filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));}
+    for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);const key=_ymdLocal(d);data.push(movs.filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));}
     _charts.sd=new Chart(ctx,{type:"bar",data:{labels,datasets:[{label:"Unidades",data,backgroundColor:"rgba(0,113,227,0.55)",borderRadius:7,borderSkipped:false}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.06)"},ticks:{font:{size:11}},beginAtZero:true}}}});
   }
 }
@@ -4310,7 +4346,7 @@ async function _piApply(){
     if(ex){ provId=ex.id; provName=ex.name; }
   }
   const btn=document.getElementById('piApplyBtn'); if(btn) btn.disabled=true;
-  const today=new Date().toISOString().slice(0,10);
+  const today=_ymdLocal();
   // Se calcula sobre la memoria solo para saber qué cambia; lo que se guarda
   // se aplica sobre la copia fresca del servidor dentro de _txnSupplies.
   const pending=[];
@@ -4833,7 +4869,7 @@ function confirmCostosPrice(){
   if(!supplies.find(x=>x.id===id))return;
   const val=parseFloat(document.getElementById("costosPriceInput").value)||0;
   if(val<=0){toast("⚠️ Ingresá un precio válido");return;}
-  const today=new Date().toISOString().slice(0,10);
+  const today=_ymdLocal();
   _txnSupplies(function(d){
     const s=_txnSupply(d,id);
     s.price=val;
@@ -5019,7 +5055,7 @@ function openMovModal(supplyId,type){
   sel.innerHTML=`<option value="">— Seleccionar insumo —</option>`+actv.map(s=>`<option value="${escAttr(s.id)}">${escHtml(s.name)} (${escHtml(s.code)})</option>`).join("");
   if(supplyId)sel.value=supplyId;
   document.getElementById("movQty").value="";
-  document.getElementById("movDate").valueAsDate=new Date();
+  document.getElementById("movDate").value=_ymdLocal();
   document.getElementById("movNote").value="";
   const provSel=document.getElementById("movProveedor");
   if(provSel){
@@ -5154,6 +5190,7 @@ function onLoteSelectChange(){
 // runTransaction requiere ida y vuelta al servidor: sin conexión, falla en el
 // acto (no queda encolada en silencio como un .set() suelto). Mensaje claro.
 function _txnErrorMsg(e,fallback){
+  _logClientError('guardado',e);
   var code=(e&&e.code)||'';
   if(code==='unavailable'||code==='deadline-exceeded'||code==='cancelled')
     return "⚠️ Sin conexión a internet — no se pudo guardar. Reintentá cuando vuelva la señal.";
@@ -5421,7 +5458,7 @@ function openTrasladoModal(){
   document.getElementById("trasladoFrom").value=from;
   onTrasladoFromChange();
   document.getElementById("trasladoQty").value="";
-  document.getElementById("trasladoDate").valueAsDate=new Date();
+  document.getElementById("trasladoDate").value=_ymdLocal();
   document.getElementById("trasladoNote").value="";
   document.getElementById("trasladoModal").classList.add("open");
 }
@@ -5677,7 +5714,7 @@ function saveSupply(){
         data.stock[id]=qty;
         if(qty>0){
           _movPush(data,{id:"mov_init_"+id+"_"+c,supplyId:id,supplyName:name,type:"entrada",qty,
-            date:new Date().toISOString().slice(0,10),time:new Date().toTimeString().slice(0,5),note:"Stock inicial"});
+            date:_ymdLocal(),time:new Date().toTimeString().slice(0,5),note:"Stock inicial"});
         }
         return data;
       }).then(function(data){
@@ -5720,6 +5757,15 @@ function _debSearch(fn){
   const k=fn.name||String(fn);
   clearTimeout(_debTimers[k]);
   _debTimers[k]=setTimeout(fn,180);
+}
+// Fecha del día (YYYY-MM-DD) en HORA LOCAL. Nunca usar
+// _ymdLocal() para "hoy": eso da la fecha en UTC y
+// en Argentina (UTC-3), entre las 21:00 y la medianoche, devuelve MAÑANA
+// (bug real hasta V6.10: un pedido entregado el 30/11 22:30 quedaba con
+// fecha 01/12 y caía en el mes equivocado del cierre contable).
+function _ymdLocal(d){
+  d=d||new Date();
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
 function fmtDate(d){if(!d)return"";const[y,m,day]=d.split("-");return`${day}/${m}/${y}`;}
 function fmtDateShort(d){if(!d)return"";const[,m,day]=d.split("-");return`${day}/${m}`;}
@@ -5856,8 +5902,12 @@ function showApp(){
     document.getElementById("backupAdminSection").style.display="block";
     document.getElementById("sbBackupStatus").style.display="flex";
     const ab=document.getElementById("sbAdminBtn"); if(ab) ab.style.display="flex";
+    const sb2=document.getElementById("sbSysBtn"); if(sb2) sb2.style.display="flex";
     const as=document.getElementById("sbAdminSep"); if(as) as.style.display="block";
   }
+  // Monitoreo: este dispositivo avisa que está activo y con qué versión
+  setTimeout(_heartbeat,3000);
+  if(!window._hbTimer) window._hbTimer=setInterval(_heartbeat,6*3600*1000);
   // Sidebar user name
   const sbUser=document.getElementById("sbUserName");
   if(sbUser&&currentUser)sbUser.textContent=currentUser.displayName||currentUser.email||"—";
@@ -5920,7 +5970,7 @@ function startListeners(){
   // snapshot de confirmación del servidor y se habilitan las escrituras.
   _unsubSupplies = _db.collection(DB_COL).doc("supplies").onSnapshot({includeMetadataChanges:true},
     snap=>_applySuppliesSnapshot(snap),
-    e=>{ console.error("[Listener supplies]",e); toast("⚠️ Error cargando insumos: "+(e.message||e)); });
+    e=>{ console.error("[Listener supplies]",e); _logClientError('listener',e,'supplies'); toast("⚠️ Error cargando insumos: "+(e.message||e)); });
 
   _unsubGN = _db.collection(DB_COL).doc("center_GN").onSnapshot({includeMetadataChanges:true},snap=>{
     if(snap.exists){
@@ -5936,7 +5986,7 @@ function startListeners(){
     if(!activeCenter)setTimeout(updateHomeStats,0);
     if(activeCenter==="GN") renderCurrentTab();
     _maybeInitBackup();
-  },e=>{ console.error("[Listener center_GN]",e); toast("⚠️ Error cargando datos de GN: "+(e.message||e)); });
+  },e=>{ console.error("[Listener center_GN]",e); _logClientError('listener',e,'center_GN'); toast("⚠️ Error cargando datos de GN: "+(e.message||e)); });
 
   _unsubSolicitudes = _db.collection("insumos_cima").doc("solicitudes_log")
     .collection("items").onSnapshot(snap=>{
@@ -5968,7 +6018,7 @@ function startListeners(){
     if(!activeCenter)setTimeout(updateHomeStats,0);
     if(activeCenter==="Sarmiento") renderCurrentTab();
     _maybeInitBackup();
-  },e=>{ console.error("[Listener center_Sarmiento]",e); toast("⚠️ Error cargando datos de Sarmiento: "+(e.message||e)); });
+  },e=>{ console.error("[Listener center_Sarmiento]",e); _logClientError('listener',e,'center_Sarmiento'); toast("⚠️ Error cargando datos de Sarmiento: "+(e.message||e)); });
 
   _unsubPrac = _db.collection(DB_COL).doc("practicas_config").onSnapshot(snap=>{
     if(snap.exists){
@@ -6134,8 +6184,8 @@ async function removeUser(email){
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
-const today=new Date().toISOString().slice(0,10);
-const d30=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
+const today=_ymdLocal();
+const d30=_ymdLocal(new Date(Date.now()-30*86400000));
 const fe=document.getElementById("movDateFrom"),te=document.getElementById("movDateTo");
 if(fe)fe.value=d30; if(te)te.value=today;
 
@@ -6454,8 +6504,8 @@ function _repSupClear(){ _repSupSel.clear(); renderRepSupList(); }
 
 function renderReportes(){
   if(_repSupMode==="elegir") renderRepSupList();
-  const today=new Date().toISOString().slice(0,10);
-  const monthAgo=new Date(Date.now()-30*24*3600000).toISOString().slice(0,10);
+  const today=_ymdLocal();
+  const monthAgo=_ymdLocal(new Date(Date.now()-30*24*3600000));
   const df=document.getElementById("repDateFrom");
   const dt=document.getElementById("repDateTo");
   if(df&&!df.value)df.value=monthAgo;
@@ -6774,7 +6824,7 @@ async function generateReport(){
     if(progFill)progFill.style.width="95%";
 
     // ── Export ────────────────────────────────────────────────────
-    const filename="reporte-cima-"+new Date().toISOString().slice(0,10)+(repElegidos?"-seleccion":"")+".pdf";
+    const filename="reporte-cima-"+_ymdLocal()+(repElegidos?"-seleccion":"")+".pdf";
     const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)&&!window.MSStream;
     if(isIOS){
       doc.output("dataurlnewwindow",{filename});
@@ -7219,7 +7269,7 @@ function renderSolicitudes(){
       cardClass=prio==="Muy urgente"?"sol-read-muy":prio==="Urgente"?"sol-read-urgente":"sol-read-normal";
     }
 
-    const fechaFmt=s.fecha?fmtDate(s.fecha):(s.timestamp?.toDate?fmtDate(s.timestamp.toDate().toISOString().slice(0,10)):"");
+    const fechaFmt=s.fecha?fmtDate(s.fecha):(s.timestamp?.toDate?fmtDate(_ymdLocal(s.timestamp.toDate())):"");
 
     // Chip de prioridad: pill con color de fondo según urgencia
     const prioStyles={
@@ -7487,7 +7537,7 @@ function markSolicitudEntregado(id, qtyMap, recibidoPor, firma){
   if(!_lock(lockKey)) return;
   const center=_stockCenterFor(s.sector);
   const otroCentro=center!==s.sector; // ej. pedido de CRS que sale de Pedernera-Sarmiento
-  const dateStr=new Date().toISOString().split("T")[0];
+  const dateStr=_ymdLocal();
   const timeStr=new Date().toTimeString().slice(0,5);
   const solRef=_db.collection("insumos_cima").doc("solicitudes_log").collection("items").doc(id);
   const solUpdate={entregado:true,leido:true,fechaEntrega:firebase.firestore.FieldValue.serverTimestamp(),...(recibidoPor&&{recibidoPor}),...(firma&&{firma})};
@@ -8013,7 +8063,7 @@ function formatFecha(f){
 let _nuevaEntregaPdfBase64=null, _nuevaEntregaPdfNombre=null;
 function openNuevaEntregaModal(){
   _nuevaEntregaPdfBase64=null; _nuevaEntregaPdfNombre=null;
-  document.getElementById("nuevaEntregaFecha").value=new Date().toISOString().split("T")[0];
+  document.getElementById("nuevaEntregaFecha").value=_ymdLocal();
   document.getElementById("nuevaEntregaLic").value="";
   document.getElementById("nuevaEntregaObs").value="";
   document.getElementById("nuevaEntregaPdf").value="";
@@ -9364,6 +9414,194 @@ async function exportContableMovsPDF(opts){
   }
 }
 
+// ─── Monitoreo (V6.11): errores, dispositivos y Estado del sistema ─────────
+// Todo vive en insumos_cima/sistema/{errores,dispositivos} — las reglas
+// actuales ya permiten escribir ahí a cualquier usuario autorizado, así que
+// no hizo falta tocar firestore.rules.
+const SYS_DOC=()=>_db.collection(DB_COL).doc("sistema");
+const DOC_LIMIT_BYTES=1048576; // límite de Firestore por documento
+let _errSessionCount=0; const _errSeen=new Set();
+function _deviceId(){
+  try{
+    let id=localStorage.getItem("cima_device_id");
+    if(!id){ id="dev_"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); localStorage.setItem("cima_device_id",id); }
+    return id;
+  }catch(e){ return "dev_sin_almacenamiento"; }
+}
+function _deviceLabel(){
+  const ua=navigator.userAgent||"";
+  const app=!!(window.__TAURI__||window.__TAURI_INTERNALS__);
+  const os=/Android/i.test(ua)?"Android":/iPad|iPhone|iPod/.test(ua)?"iOS":/Macintosh|Mac OS/.test(ua)?"Mac":/Windows/.test(ua)?"Windows":"Otro";
+  return (app?"App Stock Cima":"Navegador")+" · "+os;
+}
+// Registra un error en la base (sin spam: una vez por tipo+mensaje y máximo
+// 20 por sesión). Nunca lanza: el monitoreo jamás debe romper la app.
+function _logClientError(kind,err,extra){
+  try{
+    if(typeof _db==="undefined"||!_db||!currentUser) return;
+    const msg=String((err&&(err.message||err.code))||err||"").slice(0,500);
+    if(!msg||msg==="Script error."||/ResizeObserver loop/i.test(msg)) return;
+    const key=kind+"|"+msg;
+    if(_errSeen.has(key)||_errSessionCount>=20) return;
+    _errSeen.add(key); _errSessionCount++;
+    SYS_DOC().collection("errores").add({
+      ts:firebase.firestore.FieldValue.serverTimestamp(), tsLocal:new Date().toISOString(),
+      kind, message:msg, code:(err&&err.code)||null, stack:String((err&&err.stack)||"").slice(0,1500),
+      user:currentUser.email||"?", version:APP_VERSION, device:_deviceLabel(), deviceId:_deviceId(),
+      tab:(typeof currentTab!=="undefined"?currentTab:null)||null,
+      ...(extra?{extra:String(extra).slice(0,300)}:{})
+    }).catch(()=>{});
+  }catch(e){}
+}
+window.addEventListener("error",e=>_logClientError("error",e.error||e.message,e.filename?(e.filename.split("/").pop()+":"+e.lineno):""));
+window.addEventListener("unhandledrejection",e=>_logClientError("promesa",e.reason));
+function _heartbeat(){
+  try{
+    if(!_db||!currentUser) return;
+    SYS_DOC().collection("dispositivos").doc(_deviceId()).set({
+      user:currentUser.email||"?", version:APP_VERSION, device:_deviceLabel(), ua:(navigator.userAgent||"").slice(0,200),
+      lastSeen:firebase.firestore.FieldValue.serverTimestamp(), lastSeenLocal:new Date().toISOString()
+    },{merge:true}).catch(()=>{});
+  }catch(e){}
+}
+function _docBytes(obj){ try{ return new TextEncoder().encode(JSON.stringify(obj||{})).length; }catch(e){ return 0; } }
+function _kb(b){ return (b/1024).toLocaleString("es-AR",{maximumFractionDigits:0})+" KB"; }
+function _sizeBar(bytes){
+  const pct=Math.min(100,bytes/DOC_LIMIT_BYTES*100);
+  const cls=pct>=85?"sys-bad":pct>=60?"sys-warn":"sys-ok";
+  const color=pct>=85?"#ff3b30":pct>=60?"#ff9500":"#30d158";
+  return {pct,cls,html:`<div class="sys-bar"><i style="width:${pct.toFixed(1)}%;background:${color}"></i></div>`};
+}
+function _agoLabel(date){
+  if(!date) return "—";
+  const min=Math.round((Date.now()-date.getTime())/60000);
+  if(min<2) return "recién"; if(min<60) return "hace "+min+" min";
+  const h=Math.round(min/60); if(h<48) return "hace "+h+" h";
+  return "hace "+Math.round(h/24)+" días";
+}
+// Proyección del catálogo si TODOS los insumos completan el historial de
+// precios (PRICE_HIST_MAX registros): mide el riesgo de superar 1 MB.
+function _suppliesProjection(data){
+  const list=(data&&data.data)||[];
+  let entries=0, entryBytes=0;
+  list.forEach(s=>(s.priceHistory||[]).forEach(h=>{ entries++; entryBytes+=_docBytes(h)+1; }));
+  const avg=entries?entryBytes/entries:170;
+  const faltan=list.reduce((a,s)=>a+Math.max(0,PRICE_HIST_MAX-((s.priceHistory||[]).length)),0);
+  return {actual:_docBytes(data), proyectado:Math.round(_docBytes(data)+faltan*avg), insumos:list.length, registros:entries};
+}
+// Movimientos registrados entre las 21:00 y las 23:59: con el error de
+// fechas en UTC (hasta V6.10) quedaron con fecha del día SIGUIENTE. No se
+// corrigen solos (algunos pudieron cargarse con la fecha elegida a mano):
+// se listan para revisarlos.
+function _suspectNightMovs(){
+  const out=[];
+  ["GN","Sarmiento"].forEach(c=>(cs[c]?.movements||[]).forEach(m=>{
+    if(m.time&&m.time>="21:00"&&m.time<="23:59") out.push(Object.assign({},m,{_center:c}));
+  }));
+  return out.sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+}
+function closeSystemStatus(e){ if(e&&e.target!==e.currentTarget) return; document.getElementById("sysModal").classList.remove("open"); }
+async function openSystemStatus(){
+  if(!isAdmin) return;
+  const body=document.getElementById("sysBody");
+  document.getElementById("sysModal").classList.add("open");
+  body.innerHTML=`<div class="sys-note">Cargando datos del servidor…</div>`;
+  let html="";
+  // ── 1. Almacenamiento ──
+  try{
+    const ids=["supplies","center_GN","center_Sarmiento","practicas_config","practicas_mes","entregas"];
+    const snaps=await Promise.all(ids.map(id=>_db.collection(DB_COL).doc(id).get({source:"server"})));
+    let rows="", alerta=false;
+    snaps.forEach((sn,i)=>{
+      const b=sn.exists?_docBytes(sn.data()):0; const bar=_sizeBar(b); if(bar.pct>=60) alerta=true;
+      rows+=`<div class="sys-row" style="flex-wrap:wrap"><span class="k">${escHtml(ids[i])}</span><span class="v">${_kb(b)} <span class="sys-pill ${bar.cls}">${bar.pct.toFixed(0)}%</span></span><div style="flex-basis:100%">${bar.html}</div></div>`;
+    });
+    const sup=snaps[0].exists?_suppliesProjection(snaps[0].data()):null;
+    let proy="";
+    if(sup){
+      const pb=_sizeBar(sup.proyectado);
+      proy=`<div class="sys-note" style="margin-top:10px"><b>Proyección del catálogo:</b> hoy ${_kb(sup.actual)} con ${sup.insumos} insumos y ${sup.registros} precios históricos. Si cada insumo llega a ${PRICE_HIST_MAX} precios: <b>${_kb(sup.proyectado)}</b> <span class="sys-pill ${pb.cls}">${pb.pct.toFixed(0)}% del límite</span>${pb.pct>=100?" — superaría el límite y el catálogo dejaría de poder editarse.":""}</div>`;
+    }
+    html+=`<div class="sys-sec"><div class="rep-section-label">Almacenamiento <span class="sys-pill ${alerta?"sys-warn":"sys-ok"}">${alerta?"revisar":"OK"}</span></div>
+      <div class="sys-note">Firestore no admite documentos de más de 1 MB. Si uno se acerca al límite, los guardados en él empiezan a fallar.</div>${rows}${proy}</div>`;
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Almacenamiento</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  // ── 2. Respaldo ──
+  try{
+    // Cada respaldo se llama con su fecha (YYYY-MM-DD): se busca el de hoy,
+    // si no el de ayer, y así hasta 30 días atrás (cada búsqueda vacía no
+    // descarga datos). No se usa una consulta "orden descendente por id":
+    // no está soportada en todos los entornos de Firestore.
+    let d=null;
+    for(let i=0;i<=30&&!d;i++){
+      const sn=await _db.collection(BACKUP_COL).doc(_ymdLocal(new Date(Date.now()-i*86400000))).get({source:"server"});
+      if(sn.exists) d=sn;
+    }
+    if(!d){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario <span class="sys-pill sys-bad">ninguno en 30 días</span></div><div class="sys-note">Hoy el respaldo se hace solo cuando un administrador abre la app ese día (mejora prevista en la Fase 2).</div></div>`; }
+    else{
+      const [y,mo,da]=d.id.split("-").map(Number); const fecha=new Date(y,mo-1,da);
+      const dias=Math.round((new Date(new Date().setHours(0,0,0,0))-fecha)/86400000);
+      const b=_docBytes(d.data()); const bar=_sizeBar(b);
+      html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario <span class="sys-pill ${dias<=1?"sys-ok":dias<=3?"sys-warn":"sys-bad"}">${dias<=0?"hoy":dias===1?"ayer":"hace "+dias+" días"}</span></div>
+        <div class="sys-row"><span class="k">Último respaldo</span><span class="v">${fmtDate(d.id)} · ${_kb(b)} <span class="sys-pill ${bar.cls}">${bar.pct.toFixed(0)}%</span></span></div>
+        <div class="sys-note">Hoy el respaldo se hace solo cuando un administrador abre la app ese día, y no incluye movimientos, pedidos ni entregas (mejora prevista en la Fase 2).</div></div>`;
+    }
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  // ── 3. Dispositivos ──
+  try{
+    const q=await SYS_DOC().collection("dispositivos").orderBy("lastSeen","desc").limit(60).get({source:"server"});
+    let rows="", viejos=0;
+    q.docs.forEach(d=>{
+      const x=d.data(); const old=x.version&&_versionIsNewer(APP_VERSION,x.version); if(old) viejos++;
+      const seen=x.lastSeen&&x.lastSeen.toDate?x.lastSeen.toDate():(x.lastSeenLocal?new Date(x.lastSeenLocal):null);
+      rows+=`<div class="sys-row"><span class="k">${escHtml(x.user||"?")} <span style="color:var(--text3);font-weight:500">· ${escHtml(x.device||"")}</span></span><span class="v"><span class="sys-pill ${old?"sys-bad":"sys-ok"}">V${escHtml(x.version||"?")}</span> ${escHtml(_agoLabel(seen))}</span></div>`;
+    });
+    html+=`<div class="sys-sec"><div class="rep-section-label">Dispositivos ${viejos?`<span class="sys-pill sys-bad">${viejos} con versión vieja</span>`:`<span class="sys-pill sys-ok">todos al día</span>`}</div>
+      <div class="sys-note">Cada dispositivo se reporta al abrir la app. Versión actual: V${escHtml(APP_VERSION)}.</div>${rows||`<div class="sys-note">Todavía no se reportó ningún dispositivo.</div>`}</div>`;
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Dispositivos</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  // ── 4. Errores recientes ──
+  try{
+    const q=await SYS_DOC().collection("errores").orderBy("ts","desc").limit(30).get({source:"server"});
+    let rows="";
+    q.docs.forEach(d=>{
+      const x=d.data(); const when=x.ts&&x.ts.toDate?x.ts.toDate():(x.tsLocal?new Date(x.tsLocal):null);
+      const kindLbl={guardado:"No se guardó",error:"Error",promesa:"Error",listener:"Conexión"}[x.kind]||x.kind;
+      rows+=`<div class="sys-err"><div class="m"><span class="sys-pill ${x.kind==="guardado"?"sys-warn":"sys-bad"}">${escHtml(kindLbl)}</span> ${escHtml(x.message||"")}</div>
+        <div class="meta">${escHtml(when?when.toLocaleString("es-AR"):"—")} · ${escHtml(x.user||"?")} · ${escHtml(x.device||"")} · V${escHtml(x.version||"?")}${x.tab?" · "+escHtml(x.tab):""}${x.extra?" · "+escHtml(x.extra):""}</div></div>`;
+    });
+    html+=`<div class="sys-sec"><div class="rep-section-label">Errores recientes ${q.empty?`<span class="sys-pill sys-ok">ninguno</span>`:`<span class="sys-pill sys-warn">${q.size}${q.size===30?"+":""}</span>`}</div>
+      <div class="sys-note">Errores inesperados de la app y guardados que fallaron, en cualquier dispositivo.</div>
+      ${rows}${q.empty?"":`<button class="btn btn-secondary" style="margin-top:8px;padding:6px 12px;font-size:.8rem" onclick="_purgeOldErrors()">Borrar errores de más de 30 días</button>`}</div>`;
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Errores recientes</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  // ── 5. Volumen (datos en este dispositivo) ──
+  const movGN=(cs.GN?.movements||[]).length, movS=(cs.Sarmiento?.movements||[]).length;
+  const conFirma=solicitudes.filter(x=>x.firma).length;
+  html+=`<div class="sys-sec"><div class="rep-section-label">Volumen</div>
+    <div class="sys-row"><span class="k">Insumos (activos / total)</span><span class="v">${supplies.filter(x=>x.active).length} / ${supplies.length}</span></div>
+    <div class="sys-row"><span class="k">Movimientos GN · Pedernera-Sarmiento</span><span class="v">${movGN.toLocaleString("es-AR")} · ${movS.toLocaleString("es-AR")}</span></div>
+    <div class="sys-row"><span class="k">Pedidos (con firma)</span><span class="v">${solicitudes.length.toLocaleString("es-AR")} (${conFirma})</span></div>
+    <div class="sys-note">Hoy todo esto se descarga completo cada vez que se abre la app; a medida que crece, la apertura es más lenta (mejora prevista en la Fase 2).</div></div>`;
+  // ── 6. Movimientos posiblemente con fecha corrida ──
+  const sus=_suspectNightMovs();
+  if(sus.length){
+    html+=`<div class="sys-sec"><div class="rep-section-label">Movimientos a revisar por fecha <span class="sys-pill sys-warn">${sus.length}</span></div>
+      <div class="sys-note">Hasta la V6.10, lo registrado entre las 21:00 y las 23:59 quedaba con la fecha del <b>día siguiente</b> (error de zona horaria, ya corregido). Estos movimientos probablemente ocurrieron el día anterior al que figura: revisalos antes de cerrar el mes. No se modificaron automáticamente.</div>
+      ${sus.slice(0,40).map(m=>`<div class="sys-row"><span class="k">${escHtml(m.supplyName||"")} <span style="color:var(--text3);font-weight:500">· ${escHtml(m._center==="GN"?"GN":"Pedernera-Sarmiento")} · ${m.type==="entrada"?"Entrada":"Salida"} ${m.qty||0}</span></span><span class="v">figura ${fmtDate(m.date)} ${escHtml(m.time||"")}</span></div>`).join("")}
+      ${sus.length>40?`<div class="sys-note">…y ${sus.length-40} más.</div>`:""}</div>`;
+  }
+  body.innerHTML=html;
+}
+async function _purgeOldErrors(){
+  if(!isAdmin) return;
+  const cutoff=firebase.firestore.Timestamp.fromDate(new Date(Date.now()-30*86400000));
+  try{
+    const q=await SYS_DOC().collection("errores").where("ts","<",cutoff).limit(400).get();
+    if(q.empty){ toast("No hay errores de más de 30 días"); return; }
+    const b=_db.batch(); q.docs.forEach(d=>b.delete(d.ref)); await b.commit();
+    toast("✓ "+q.size+" error(es) viejos borrados");
+    openSystemStatus();
+  }catch(e){ toast(_saveErrMsg(e)); }
+}
+
 // ─── Sistema de Respaldos & Auditoría ─────────────────────────────────────────
 const BACKUP_COL  = "cima_backups";
 const AUDIT_COL   = "cima_audit";
@@ -9385,7 +9623,7 @@ function _auditLog(action, description, before, after){
 async function initBackupSystem(){
   if(!isAdmin) return;
   try {
-    const today=new Date().toISOString().slice(0,10);
+    const today=_ymdLocal();
     const ref=_db.collection(BACKUP_COL).doc(today);
     const snap=await ref.get();
     if(snap.exists){
@@ -9439,7 +9677,7 @@ function _updateBackupStatusBar(dateStr, ok){
 // Snapshot manual (llamado desde UI)
 async function manualSnapshot(){
   if(!isAdmin){toast("⚠️ Sin permisos");return;}
-  const today=new Date().toISOString().slice(0,10);
+  const today=_ymdLocal();
   toast('Guardando respaldo…');
   try {
     await _takeSnapshot(today);
