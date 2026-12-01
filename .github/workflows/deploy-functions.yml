@@ -29,6 +29,16 @@ jobs:
       - name: Write service account key
         run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > /tmp/sa-key.json
 
+      # Limpieza automática de imágenes viejas de las funciones (Artifact
+      # Registry): sin esta política el deploy termina en error ("could not set
+      # up cleanup policy") aunque las funciones SÍ se desplieguen, y las
+      # imágenes se acumulan con un costo mensual chico. Es idempotente y no
+      # afecta a las funciones en ejecución.
+      - name: Cleanup policy for function images
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: /tmp/sa-key.json
+        run: firebase functions:artifacts:setpolicy --location us-central1 --days 7 --force --project medtrack-cima-3e9c1 --non-interactive 2>&1
+
       - name: Deploy Cloud Functions
         env:
           GOOGLE_APPLICATION_CREDENTIALS: /tmp/sa-key.json
