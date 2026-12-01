@@ -1,0 +1,6 @@
+{
+  "name": "insumos-cima-e2e",
+  "private": true,
+  "description": "Pruebas de punta a punta con emuladores de Firebase y Chrome (manuales, ver tests/README.md)",
+  "dependencies": { "puppeteer-core": "23.11.1" }
+}

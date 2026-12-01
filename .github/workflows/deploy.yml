@@ -24,6 +24,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Pruebas de lógica de Stock y Pedido ANTES de publicar: si alguna
+      # falla, no se publica (una versión rota nunca llega a los dispositivos).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Pruebas (tests/run.js)
+        run: cd tests && npm install --no-audit --no-fund && node run.js
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
