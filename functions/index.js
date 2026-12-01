@@ -113,7 +113,7 @@ exports.notifySolicitud = functions.firestore
 const zlib = require("zlib");
 // Tipos de Firestore importados de forma explícita: accederlos a través del
 // objeto "admin" depende de la envoltura del entorno (en el emulador llegan vacíos).
-const { FieldValue, Timestamp, GeoPoint, DocumentReference } = require("firebase-admin/firestore");
+const { FieldValue, FieldPath, Timestamp, GeoPoint, DocumentReference } = require("firebase-admin/firestore");
 const BACKUP_PREFIX = "respaldos-insumos/";
 const RETENCION_DIAS = 60;
 // Colecciones raíz que pertenecen a Stock/Pedido de Insumos (NO las de MedTrack)
@@ -141,14 +141,39 @@ function _ser(v) {
   if (typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = _ser(v[k]); return o; }
   return v;
 }
-// Exporta una colección completa, con todas sus subcolecciones, a { path: data }
-async function _dumpCollection(colRef, out) {
-  const refs = await colRef.listDocuments(); // incluye docs "contenedores" sin datos propios
-  for (const ref of refs) {
-    const snap = await ref.get();
-    if (snap.exists) out[ref.path] = _ser(snap.data());
-    for (const sub of await ref.listCollections()) await _dumpCollection(sub, out);
+// Lee una colección ENTERA con consultas en tandas de 1000 documentos.
+// (La primera versión leía documento por documento —3 consultas por doc, en
+// fila— y con miles de movimientos/auditoría, más la distancia entre la
+// función (us-central1) y la base (southamerica-east1), superaba el límite
+// de 9 minutos y se cortaba sin dejar rastro.)
+const LOTE = 1000;
+async function _readAll(colRef, out) {
+  let last = null, n = 0;
+  for (;;) {
+    let q = colRef.orderBy(FieldPath.documentId()).limit(LOTE);
+    if (last) q = q.startAfter(last);
+    const snap = await q.get();
+    snap.docs.forEach(d => { out[d.ref.path] = _ser(d.data()); });
+    n += snap.size;
+    if (snap.size < LOTE) return n;
+    last = snap.docs[snap.size - 1];
   }
+}
+// Exporta una colección raíz. Solo los documentos de las raíces en
+// CON_SUBCOLECCIONES tienen subcolecciones (insumos_cima/center_GN/movements,
+// insumos_cima/solicitudes_log/items, insumos_cima/entregas/items|pdfs,
+// insumos_cima/sistema/…): se recorren esos ~15 documentos (incluidos los
+// "contenedores" sin datos propios) y sus subcolecciones se leen enteras, en
+// paralelo. Los documentos de las subcolecciones no tienen subcolecciones.
+const CON_SUBCOLECCIONES = ["insumos_cima"];
+async function _dumpRoot(root, out) {
+  const db = admin.firestore();
+  const col = db.collection(root);
+  await _readAll(col, out);
+  if (!CON_SUBCOLECCIONES.includes(root)) return;
+  const refs = await col.listDocuments(); // incluye contenedores sin datos propios
+  const subs = (await Promise.all(refs.map(r => r.listCollections()))).flat();
+  await Promise.all(subs.map(sc => _readAll(sc, out)));
 }
 async function _hacerRespaldo(origen) {
   const db = admin.firestore();
@@ -156,8 +181,11 @@ async function _hacerRespaldo(origen) {
   const t0 = Date.now();
   const fecha = _ymdAR();
   try {
+    // Marca "en curso": si la función se corta (p. ej. por tiempo) el panel lo
+    // ve como respaldo trabado, en vez de que falle en silencio.
+    await statusRef.set({ enCurso: true, inicio: FieldValue.serverTimestamp(), origen }, { merge: true });
     const docs = {};
-    for (const root of BACKUP_ROOTS) await _dumpCollection(db.collection(root), docs);
+    for (const root of BACKUP_ROOTS) await _dumpRoot(root, docs);
     const payload = { formato: 1, proyecto: "medtrack-cima-3e9c1", fecha, creado: new Date().toISOString(), origen, colecciones: BACKUP_ROOTS, docs };
     const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload)));
     const bucket = admin.storage().bucket(_bucketName());

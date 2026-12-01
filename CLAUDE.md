@@ -77,6 +77,7 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 
 ## Respaldo en el servidor (Fase 2, V6.12)
 
+- Lectura POR COLECCIÓN (`_readAll`, tandas de 1000) y subcolecciones solo en los docs de `insumos_cima` (`_dumpRoot`): la primera versión leía doc por doc (3 consultas en fila por doc) y en producción, con miles de docs y la función en us-central1 vs la base en southamerica-east1, superaba los 9 min y Google la cortaba ("internal", sin rastro). Al empezar marca `enCurso:true`; el panel muestra "SE CORTÓ" si pasan 15 min sin terminar.
 - Cloud Function `backupDiario` (todos los días 03:00 hora argentina) y `backupAhora` (callable, solo admin, botón "Hacer respaldo ahora" del panel). Exportan TODO `insumos_cima` (con subcolecciones: movimientos, pedidos con firma, entregas, sistema), `insumos_users` y `cima_audit` — NO las colecciones de MedTrack — a Storage: `respaldos-insumos/AAAA-MM-DD.json.gz` (fecha argentina). Retención 60 días. Estado en `insumos_cima/sistema/estado/backupServidor` (lo muestra el panel); si falla, también va a `insumos_cima/sistema/errores`. Solo lee: nunca modifica datos.
 - Bucket: el de `FIREBASE_CONFIG`; si no viniera, `medtrack-cima-3e9c1.firebasestorage.app` (`_bucketName()`).
 - En el código de funciones, los tipos de Firestore se importan de `firebase-admin/firestore` (`FieldValue`, `Timestamp`…): a través de `admin.firestore.X` llegan vacíos en el emulador.
