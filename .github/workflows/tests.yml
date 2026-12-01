@@ -1,0 +1,19 @@
+name: Pruebas
+
+# Corre las pruebas de lógica de Stock y Pedido de Insumos en cada PR, para
+# ver en verde/rojo antes de aprobarlo. (El despliegue del sitio también las
+# corre antes de publicar.)
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pruebas (tests/run.js)
+        run: cd tests && npm install --no-audit --no-fund && node run.js

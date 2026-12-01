@@ -1,0 +1,7 @@
+{
+  "name": "insumos-cima-tests",
+  "private": true,
+  "description": "Pruebas de lógica de Stock y Pedido de Insumos (node run.js)",
+  "scripts": { "test": "node run.js" },
+  "dependencies": { "acorn": "8.14.0" }
+}
