@@ -1,5 +1,5 @@
 {
-  "version": "1.0.34",
-  "date": "2026-11-17",
-  "changelog": "Agrega CRS · Clínica del Sud al selector de Centro; envío de pedidos sin duplicados ni bloqueos sin señal"
+  "version": "1.0.35",
+  "date": "2026-12-01",
+  "changelog": "El catálogo se mantiene siempre sincronizado con Stock: reconexión automática y aviso si se muestra la lista guardada"
 }

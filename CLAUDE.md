@@ -55,6 +55,13 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 - **Tamaño**: 1MB por documento. Nada de crecer sin límite dentro de un único doc — las entregas nuevas van a `entregas/items/{id}` y su PDF a `entregas/pdfs/{id}`; el doc legado `entregas` se sigue leyendo (no migrado) para las viejas.
 - **`pedido-insumos.html`**: el ID del pedido se genera antes de enviar y se reutiliza en reintentos (nunca `.add()`), con timeout de 20s.
 
+### Sincronización Stock ↔ Pedido (verificada punta a punta, dic-2026)
+
+- Verificado con las apps reales contra el emulador de Firebase (Firestore + Auth, mismas `firestore.rules`) y dos dispositivos de Stock + Pedido abiertos a la vez, con red local y con 600-700 ms de latencia: entradas, entregas de pedidos, altas y archivados de insumos se reflejan en todos en milisegundos.
+- Pedido (1.0.35): el catálogo se suscribe recién con la sesión anónima lista (`_subscribeSupplies`), reintenta solo con esperas crecientes si la suscripción se cae (`_scheduleSuppliesRetry`), y muestra `#syncBanner` si lo que ve es la lista guardada en el dispositivo sin confirmar por el servidor. Hasta 1.0.34 la suscripción se hacía antes del login: con red lenta, si el rechazo llegaba después del login, Pedido quedaba para siempre con la lista vieja sin avisar.
+- Regla para cualquier listener nuevo de Firestore en estas apps: "en vivo" = `!snap.metadata.fromCache`, con `{includeMetadataChanges:true}`; sin conexión el SDK entrega resultados desde memoria (incluso "no existe") que no deben pisar datos ni contar como confirmación.
+- Para repetir la verificación: `firebase emulators:start --only firestore,auth --project medtrack-cima-3e9c1` con un `firebase.json` que apunte a `firestore.rules`, servir copias de los HTML con `firebase.firestore().useEmulator(...)`/`firebase.auth().useEmulator(...)` inyectado tras `initializeApp`, y manejar Chrome con puppeteer-core. Nunca contra la base real.
+
 ## Lotes: número de lote + vencimiento (V6.7)
 
 - Cada lote (`cs[centro].lotes[supplyId][]`) puede tener `numeroLote` (opcional, texto del fabricante). Un lote se identifica por **vencimiento + número**: misma fecha con distinto número = lotes separados. Comparar SIEMPRE con `_loteKey()` (ignora mayúsculas y espacios), limpiar la entrada con `_cleanLote()`, mostrar con `_loteLabel()`.

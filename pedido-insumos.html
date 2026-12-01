@@ -1023,6 +1023,16 @@
     </div>
   </header>
 
+  <!-- Aviso: catálogo sin confirmar por el servidor -->
+  <div class="update-banner" id="syncBanner" role="status">
+    <div class="update-banner-text">
+      ⚠️ <strong>Sin conexión con el servidor:</strong> se muestra la última lista de insumos guardada. Reintentando…
+    </div>
+    <button class="btn btn-primary" style="padding:8px 14px;font-size:13px" onclick="_suppliesRetryNow()">
+      Reintentar
+    </button>
+  </div>
+
   <!-- Update banner -->
   <div class="update-banner" id="updateBanner">
     <div class="update-banner-text">
@@ -1150,7 +1160,7 @@
 })();
 
 // ─── Version ─────────────────────────────────────────────────────────────────
-const CURRENT_VERSION = "1.0.34";
+const CURRENT_VERSION = "1.0.35";
 
 // ─── PDF logo preload ────────────────────────────────────────────────────────
 let _pdfLogoB64 = null;
@@ -1949,56 +1959,90 @@ function _buildPDF() {
   return { doc: doc, fname: fname };
 }
 
-// ─── Supplies loader (Firestore) ─────────────────────────────────────────────
-// El listener de "supplies" se registraba ANTES de que la sesión anónima
-// terminara de resolver — si el primer intento llegaba sin auth lista,
-// Firestore lo rechazaba con permission-denied, que solo hacía
-// console.warn (sin toast, sin reintento) y la SDK compat NO re-suscribe
-// sola un listener terminado por error de permisos: el catálogo quedaba
-// "Cargando…" para siempre. Fix 2026-08-07: _suppliesSubscribed evita
-// duplicar el listener, y se resetea en el catch para permitir UN
-// reintento automático desde el onAuthStateChanged de más abajo.
-let _suppliesSubscribed=false;
-function loadSuppliesFromFirestore(){
-  const CACHE_KEY="pedido_supplies_cache";
-  function applySupplies(data){
-    const newSupplies={};
-    data.forEach(s=>{
-      const cat=s.category||"Otros";
-      const cfg=CAT_CONFIG[cat]||{icon:"📦",color:"rgba(142,142,147,0.12)"};
-      if(!newSupplies[cat]) newSupplies[cat]={icon:cfg.icon,color:cfg.color,items:[]};
-      newSupplies[cat].items.push({id:s.id,name:s.name,code:s.code||""});
-      if(!qty[s.id]) qty[s.id]={cantidad:0,caja:0,pack:0};
-    });
-    SUPPLIES=newSupplies;
-    renderAll(document.getElementById("searchInput")?.value||"");
-    refreshStats();
-  }
-  // Render cached version instantly if available
-  try{
-    const cached=localStorage.getItem(CACHE_KEY);
-    if(cached) applySupplies(JSON.parse(cached));
-  }catch(e){}
-  if(_suppliesSubscribed) return;
-  _suppliesSubscribed=true;
-  // Then sync from Firestore in background
-  window._pedidoDB.collection("insumos_cima").doc("supplies").onSnapshot(snap=>{
+// ─── Catálogo de insumos (Firestore, en vivo) ───────────────────────────────
+// Antes (hasta 1.0.34) la suscripción al catálogo se registraba ANTES de que
+// terminara el inicio de sesión anónimo. Con red lenta el servidor la
+// rechazaba (las reglas piden sesión) y el reintento dependía de qué
+// respuesta llegaba primero: si el rechazo llegaba DESPUÉS de iniciar
+// sesión, nadie volvía a suscribirse y Pedido quedaba mostrando la lista
+// guardada en el dispositivo, sin avisar y sin recibir nunca más las altas
+// y bajas hechas en Stock. Ahora:
+//  1) la lista guardada se muestra al instante, solo como adelanto;
+//  2) la suscripción se hace recién con la sesión lista;
+//  3) si se cae por cualquier motivo, reintenta sola con esperas crecientes;
+//  4) mientras la lista no esté confirmada por el servidor, un aviso lo dice.
+const SUPPLIES_CACHE_KEY="pedido_supplies_cache";
+const SUPPLIES_RETRY_MS=[2000,5000,10000,30000];
+let _suppliesUnsub=null, _suppliesLive=false, _suppliesRetryTimer=null, _suppliesRetryN=0, _suppliesBannerTimer=null;
+function applySupplies(data){
+  const newSupplies={};
+  data.forEach(s=>{
+    const cat=s.category||"Otros";
+    const cfg=CAT_CONFIG[cat]||{icon:"📦",color:"rgba(142,142,147,0.12)"};
+    if(!newSupplies[cat]) newSupplies[cat]={icon:cfg.icon,color:cfg.color,items:[]};
+    newSupplies[cat].items.push({id:s.id,name:s.name,code:s.code||""});
+    if(!qty[s.id]) qty[s.id]={cantidad:0,caja:0,pack:0};
+  });
+  SUPPLIES=newSupplies;
+  renderAll(document.getElementById("searchInput")?.value||"");
+  refreshStats();
+}
+// Estado "en vivo": el aviso aparece solo si pasan unos segundos sin que el
+// servidor confirme la lista (en un arranque normal la confirmación llega
+// enseguida y el aviso nunca se ve).
+function _setSuppliesLive(live){
+  _suppliesLive=live;
+  clearTimeout(_suppliesBannerTimer);
+  const b=document.getElementById("syncBanner");
+  if(live){ if(b) b.classList.remove("visible"); return; }
+  _suppliesBannerTimer=setTimeout(()=>{ if(!_suppliesLive&&b) b.classList.add("visible"); },6000);
+}
+function _renderCachedSupplies(){
+  try{ const c=localStorage.getItem(SUPPLIES_CACHE_KEY); if(c) applySupplies(JSON.parse(c)); }catch(e){}
+}
+function _subscribeSupplies(){
+  if(_suppliesUnsub||!window._pedidoDB) return;
+  clearTimeout(_suppliesRetryTimer); _suppliesRetryTimer=null;
+  // includeMetadataChanges: sin conexión, Firestore entrega igual un resultado
+  // armado desde su memoria (fromCache) — eso NO es una confirmación del
+  // servidor. Con este flag también llega el aviso de "ya confirmado" cuando
+  // vuelve la conexión aunque los datos no hayan cambiado (misma trampa que
+  // el bug de guardado de Stock V6.4).
+  _suppliesUnsub=window._pedidoDB.collection("insumos_cima").doc("supplies").onSnapshot({includeMetadataChanges:true},snap=>{
+    const delServidor=!snap.metadata.fromCache;
+    if(delServidor) _suppliesRetryN=0;
+    _setSuppliesLive(delServidor);
+    // Un resultado vacío sacado de la memoria (sin conexión) no debe borrar la lista guardada
     if(!snap.exists) return;
     const data=(snap.data().data||[]).filter(s=>s.active!==false);
-    try{ localStorage.setItem(CACHE_KEY,JSON.stringify(data)); }catch(e){}
+    try{ localStorage.setItem(SUPPLIES_CACHE_KEY,JSON.stringify(data)); }catch(e){}
     applySupplies(data);
   },e=>{
-    console.warn("Supplies load error:",e);
-    _suppliesSubscribed=false;
-    if(e&&e.code==="permission-denied"&&!_firebaseAuthReady){
-      // Probablemente la auth anónima todavía no había resuelto — el
-      // onAuthStateChanged de initFirebasePedido() reintenta solo apenas
-      // haya sesión. Si ya había auth y igual falló, no hay nada más que
-      // reintentar automáticamente.
-    } else {
-      toast("⚠️ No se pudo cargar el catálogo — recargá la página");
-    }
+    console.warn("Supplies load error:",e&&e.code,e);
+    _suppliesUnsub=null; // el SDK ya dio de baja este listener
+    _setSuppliesLive(false);
+    _scheduleSuppliesRetry();
   });
+}
+function _scheduleSuppliesRetry(){
+  if(_suppliesRetryTimer) return;
+  const ms=SUPPLIES_RETRY_MS[Math.min(_suppliesRetryN,SUPPLIES_RETRY_MS.length-1)];
+  _suppliesRetryN++;
+  _suppliesRetryTimer=setTimeout(()=>{
+    _suppliesRetryTimer=null;
+    if(firebase.auth().currentUser){ _subscribeSupplies(); return; }
+    // Sin sesión todavía: reintentar también el inicio de sesión anónimo
+    firebase.auth().signInAnonymously().catch(()=>{});
+    _scheduleSuppliesRetry();
+  },ms);
+}
+function _suppliesRetryNow(){
+  _suppliesRetryN=0;
+  clearTimeout(_suppliesRetryTimer); _suppliesRetryTimer=null;
+  if(_suppliesUnsub){ try{_suppliesUnsub();}catch(e){} _suppliesUnsub=null; }
+  if(firebase.auth().currentUser) _subscribeSupplies();
+  else { firebase.auth().signInAnonymously().catch(()=>{}); _scheduleSuppliesRetry(); }
+  toast("Reconectando…");
 }
 
 // ─── Firebase / Solicitudes ───────────────────────────────────────────────────
@@ -2017,20 +2061,22 @@ let _firebaseAuthError = null;
   try{
     if(!firebase.apps.length) firebase.initializeApp(cfg);
     window._pedidoDB = firebase.firestore();
-    loadSuppliesFromFirestore();
+    _renderCachedSupplies();   // adelanto instantáneo (puede estar desactualizado)
+    _setSuppliesLive(false);   // hasta que el servidor confirme la lista
     firebase.auth().onAuthStateChanged(user=>{
       if(user){
         _firebaseAuthReady = true;
         _firebaseAuthError = null;
         console.log("Firebase auth OK:", user.isAnonymous ? "anónimo" : user.email);
         subscribeToPedidos();
-        if(!_suppliesSubscribed) loadSuppliesFromFirestore();
+        _subscribeSupplies();
       } else {
         firebase.auth().signInAnonymously()
-          .then(()=>{ _firebaseAuthReady=true; _firebaseAuthError=null; subscribeToPedidos(); if(!_suppliesSubscribed) loadSuppliesFromFirestore(); })
+          .then(()=>{ _firebaseAuthReady=true; _firebaseAuthError=null; subscribeToPedidos(); _subscribeSupplies(); })
           .catch(e=>{
             _firebaseAuthError = e.code||e.message;
             console.warn("Firebase anon auth falló:", e.code, e.message);
+            _scheduleSuppliesRetry();
           });
       }
     });
