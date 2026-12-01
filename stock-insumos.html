@@ -2648,7 +2648,7 @@
 
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.11";
+const APP_VERSION = "6.12";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -9525,6 +9525,26 @@ async function openSystemStatus(){
     html+=`<div class="sys-sec"><div class="rep-section-label">Almacenamiento <span class="sys-pill ${alerta?"sys-warn":"sys-ok"}">${alerta?"revisar":"OK"}</span></div>
       <div class="sys-note">Firestore no admite documentos de más de 1 MB. Si uno se acerca al límite, los guardados en él empiezan a fallar.</div>${rows}${proy}</div>`;
   }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Almacenamiento</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  // ── 2a. Respaldo del servidor (Cloud Function backupDiario, Fase 2) ──
+  try{
+    const st=await SYS_DOC().collection("estado").doc("backupServidor").get({source:"server"});
+    let cuerpo, pill;
+    if(!st.exists){
+      pill=`<span class="sys-pill sys-warn">todavía no corrió</span>`;
+      cuerpo=`<div class="sys-note">El respaldo automático corre todos los días a las 03:00. Si todavía no corrió ninguno, podés hacer el primero ahora.</div>`;
+    }else{
+      const x=st.data(); const when=x.ts&&x.ts.toDate?x.ts.toDate():null;
+      const horas=when?(Date.now()-when.getTime())/3600000:999;
+      pill=!x.ok?`<span class="sys-pill sys-bad">FALLÓ</span>`:horas<=30?`<span class="sys-pill sys-ok">OK</span>`:`<span class="sys-pill sys-bad">atrasado</span>`;
+      cuerpo=x.ok
+        ?`<div class="sys-row"><span class="k">Último respaldo completo</span><span class="v">${escHtml(when?when.toLocaleString("es-AR"):x.fecha||"—")} · ${escHtml(_agoLabel(when))}</span></div>
+          <div class="sys-row"><span class="k">Contenido</span><span class="v">${(x.docs||0).toLocaleString("es-AR")} documentos · ${_kb(x.bytes||0)} comprimido</span></div>
+          <div class="sys-note">Incluye todo: catálogo, sucursales, movimientos, lotes, pedidos, entregas, prácticas, usuarios y auditoría. Se guardan los últimos ${x.retencionDias||60} días.${x.origen==="manual"?" (último: manual)":""}</div>`
+        :`<div class="sys-row"><span class="k">Último intento</span><span class="v">${escHtml(when?when.toLocaleString("es-AR"):"—")}</span></div><div class="sys-note" style="color:#c0271f">${escHtml(x.error||"")}</div>`;
+    }
+    html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo del servidor ${pill}</div>${cuerpo}
+      <button class="btn btn-secondary" id="sysBackupNowBtn" style="margin-top:6px;padding:6px 12px;font-size:.8rem" onclick="_sysBackupNow()">Hacer respaldo ahora</button></div>`;
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo del servidor</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
   // ── 2. Respaldo ──
   try{
     // Cada respaldo se llama con su fecha (YYYY-MM-DD): se busca el de hoy,
@@ -9536,14 +9556,14 @@ async function openSystemStatus(){
       const sn=await _db.collection(BACKUP_COL).doc(_ymdLocal(new Date(Date.now()-i*86400000))).get({source:"server"});
       if(sn.exists) d=sn;
     }
-    if(!d){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario <span class="sys-pill sys-bad">ninguno en 30 días</span></div><div class="sys-note">Hoy el respaldo se hace solo cuando un administrador abre la app ese día (mejora prevista en la Fase 2).</div></div>`; }
+    if(!d){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo rápido (desde la app) <span class="sys-pill sys-warn">ninguno en 30 días</span></div><div class="sys-note">Respaldo liviano (catálogo, stock y lotes) que hace la app cuando un administrador la abre; se puede restaurar desde Gestión. El respaldo completo es el del servidor.</div></div>`; }
     else{
       const [y,mo,da]=d.id.split("-").map(Number); const fecha=new Date(y,mo-1,da);
       const dias=Math.round((new Date(new Date().setHours(0,0,0,0))-fecha)/86400000);
       const b=_docBytes(d.data()); const bar=_sizeBar(b);
-      html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario <span class="sys-pill ${dias<=1?"sys-ok":dias<=3?"sys-warn":"sys-bad"}">${dias<=0?"hoy":dias===1?"ayer":"hace "+dias+" días"}</span></div>
+      html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo rápido (desde la app) <span class="sys-pill ${dias<=1?"sys-ok":dias<=3?"sys-warn":"sys-bad"}">${dias<=0?"hoy":dias===1?"ayer":"hace "+dias+" días"}</span></div>
         <div class="sys-row"><span class="k">Último respaldo</span><span class="v">${fmtDate(d.id)} · ${_kb(b)} <span class="sys-pill ${bar.cls}">${bar.pct.toFixed(0)}%</span></span></div>
-        <div class="sys-note">Hoy el respaldo se hace solo cuando un administrador abre la app ese día, y no incluye movimientos, pedidos ni entregas (mejora prevista en la Fase 2).</div></div>`;
+        <div class="sys-note">Respaldo liviano (catálogo, stock y lotes) que hace la app cuando un administrador la abre; se puede restaurar desde Gestión. El respaldo completo es el del servidor.</div></div>`;
     }
   }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
   // ── 3. Dispositivos ──
@@ -9589,6 +9609,21 @@ async function openSystemStatus(){
       ${sus.length>40?`<div class="sys-note">…y ${sus.length-40} más.</div>`:""}</div>`;
   }
   body.innerHTML=html;
+}
+// Respaldo completo en el servidor, a pedido (Cloud Function backupAhora)
+async function _sysBackupNow(){
+  if(!isAdmin) return;
+  const btn=document.getElementById("sysBackupNowBtn");
+  if(btn){ btn.disabled=true; btn.textContent="Respaldando… (puede tardar un minuto)"; }
+  try{
+    const r=await _functions.httpsCallable("backupAhora",{timeout:540000})({});
+    const d=r&&r.data||{};
+    toast("✓ Respaldo completo: "+(d.docs||0).toLocaleString("es-AR")+" documentos · "+_kb(d.bytes||0));
+  }catch(e){
+    console.warn("[backupAhora]",e);
+    toast("⚠️ El respaldo NO se completó: "+((e&&e.message)||e));
+  }
+  openSystemStatus();
 }
 async function _purgeOldErrors(){
   if(!isAdmin) return;

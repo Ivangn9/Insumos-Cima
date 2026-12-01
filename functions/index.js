@@ -100,3 +100,106 @@ exports.notifySolicitud = functions.firestore
     }
     return null;
   });
+
+// ═══ Respaldo diario en el servidor (Fase 2) ═══════════════════════════════
+// Antes el único respaldo lo hacía el NAVEGADOR del administrador, y solo si
+// abría la app ese día; además no incluía movimientos, pedidos ni entregas.
+// Ahora: todos los días a las 03:00 (hora argentina) esta función exporta
+// TODO lo de Stock/Pedido de Insumos a un archivo comprimido en Firebase
+// Storage, borra los de más de RETENCION_DIAS, y deja el resultado en
+// insumos_cima/sistema/estado/backupServidor (lo muestra el panel "Estado
+// del sistema"). Si falla, además lo registra en insumos_cima/sistema/errores.
+// Solo LEE la base: nunca modifica datos de la app.
+const zlib = require("zlib");
+// Tipos de Firestore importados de forma explícita: accederlos a través del
+// objeto "admin" depende de la envoltura del entorno (en el emulador llegan vacíos).
+const { FieldValue, Timestamp, GeoPoint, DocumentReference } = require("firebase-admin/firestore");
+const BACKUP_PREFIX = "respaldos-insumos/";
+const RETENCION_DIAS = 60;
+// Colecciones raíz que pertenecen a Stock/Pedido de Insumos (NO las de MedTrack)
+const BACKUP_ROOTS = ["insumos_cima", "insumos_users", "cima_audit"];
+
+// Bucket de Storage del proyecto: el de la configuración que Cloud Functions
+// inyecta (FIREBASE_CONFIG) y, si no viniera, el bucket conocido del proyecto
+// (el mismo storageBucket que usan las apps).
+function _bucketName() {
+  try { const c = JSON.parse(process.env.FIREBASE_CONFIG || "{}"); if (c.storageBucket) return c.storageBucket; } catch (e) {}
+  return "medtrack-cima-3e9c1.firebasestorage.app";
+}
+function _ymdAR(d) {
+  // Fecha del día en Argentina (la función corre en UTC)
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit" }).format(d || new Date());
+}
+// Convierte tipos de Firestore a JSON restaurable (Timestamp → {__ts}, etc.)
+function _ser(v) {
+  if (v === null || v === undefined) return v;
+  if (v instanceof Timestamp) return { __ts: v.toDate().toISOString() };
+  if (v instanceof DocumentReference) return { __ref: v.path };
+  if (v instanceof GeoPoint) return { __geo: [v.latitude, v.longitude] };
+  if (Buffer.isBuffer(v)) return { __bytes: v.toString("base64") };
+  if (Array.isArray(v)) return v.map(_ser);
+  if (typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = _ser(v[k]); return o; }
+  return v;
+}
+// Exporta una colección completa, con todas sus subcolecciones, a { path: data }
+async function _dumpCollection(colRef, out) {
+  const refs = await colRef.listDocuments(); // incluye docs "contenedores" sin datos propios
+  for (const ref of refs) {
+    const snap = await ref.get();
+    if (snap.exists) out[ref.path] = _ser(snap.data());
+    for (const sub of await ref.listCollections()) await _dumpCollection(sub, out);
+  }
+}
+async function _hacerRespaldo(origen) {
+  const db = admin.firestore();
+  const statusRef = db.doc("insumos_cima/sistema/estado/backupServidor");
+  const t0 = Date.now();
+  const fecha = _ymdAR();
+  try {
+    const docs = {};
+    for (const root of BACKUP_ROOTS) await _dumpCollection(db.collection(root), docs);
+    const payload = { formato: 1, proyecto: "medtrack-cima-3e9c1", fecha, creado: new Date().toISOString(), origen, colecciones: BACKUP_ROOTS, docs };
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload)));
+    const bucket = admin.storage().bucket(_bucketName());
+    const path = BACKUP_PREFIX + fecha + ".json.gz";
+    await bucket.file(path).save(gz, { contentType: "application/gzip", resumable: false, metadata: { metadata: { docs: String(Object.keys(docs).length) } } });
+    // Retención: borrar respaldos de más de RETENCION_DIAS
+    const limite = _ymdAR(new Date(Date.now() - RETENCION_DIAS * 86400000));
+    const [files] = await bucket.getFiles({ prefix: BACKUP_PREFIX });
+    let borrados = 0;
+    for (const f of files) {
+      const m = f.name.match(/(\d{4}-\d{2}-\d{2})\.json\.gz$/);
+      if (m && m[1] < limite) { await f.delete().catch(() => {}); borrados++; }
+    }
+    const conteo = {};
+    for (const p of Object.keys(docs)) { const r = p.split("/")[0]; conteo[r] = (conteo[r] || 0) + 1; }
+    const res = { ok: true, fecha, archivo: path, bytes: gz.length, docs: Object.keys(docs).length, porColeccion: conteo,
+      borradosPorRetencion: borrados, retencionDias: RETENCION_DIAS, duracionMs: Date.now() - t0, origen,
+      ts: FieldValue.serverTimestamp() };
+    await statusRef.set(res);
+    console.log("Respaldo OK", JSON.stringify(Object.assign({}, res, { ts: undefined })));
+    return { ok: true, fecha, bytes: gz.length, docs: res.docs };
+  } catch (e) {
+    console.error("Respaldo FALLÓ", e);
+    const msg = String((e && e.message) || e).slice(0, 500);
+    await statusRef.set({ ok: false, fecha, error: msg, origen, duracionMs: Date.now() - t0, ts: FieldValue.serverTimestamp() }).catch(() => {});
+    await db.collection("insumos_cima/sistema/errores").add({ kind: "backup-servidor", message: "Falló el respaldo diario del servidor: " + msg,
+      user: "servidor", version: "functions", device: "Cloud Functions", ts: FieldValue.serverTimestamp(), tsLocal: new Date().toISOString() }).catch(() => {});
+    throw e;
+  }
+}
+exports.backupDiario = functions
+  .runWith({ timeoutSeconds: 540, memory: "1GB" })
+  .pubsub.schedule("every day 03:00").timeZone("America/Argentina/Buenos_Aires")
+  .onRun(async () => { await _hacerRespaldo("programado"); return null; });
+
+// Respaldo manual desde el panel "Estado del sistema" (solo admin)
+exports.backupAhora = functions
+  .runWith({ timeoutSeconds: 540, memory: "1GB" })
+  .https.onCall(async (data, context) => {
+    if (!context.auth || context.auth.token.email !== ADMIN_EMAIL) {
+      throw new functions.https.HttpsError("permission-denied", "Solo el administrador puede pedir un respaldo.");
+    }
+    try { return await _hacerRespaldo("manual"); }
+    catch (e) { throw new functions.https.HttpsError("internal", String((e && e.message) || e)); }
+  });
