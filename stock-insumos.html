@@ -2136,6 +2136,15 @@
     <div class="modal-body">
       <div style="font-size:.78rem;color:var(--text3);margin-bottom:16px">Elegí qué incluir en el PDF. Se parte de los movimientos tildados en la lista.</div>
       <div class="mp-section">
+        <div class="mp-head"><div class="rep-section-label">Contenido</div></div>
+        <div class="mp-pills" id="mpContenido">
+          <button class="rep-pill" data-cont="ambos" onclick="_movsPdfSetContenido('ambos')">Resumen por insumo + detalle</button>
+          <button class="rep-pill" data-cont="resumen" onclick="_movsPdfSetContenido('resumen')">Solo resumen por insumo</button>
+          <button class="rep-pill" data-cont="detalle" onclick="_movsPdfSetContenido('detalle')">Solo detalle</button>
+        </div>
+        <div style="font-size:.74rem;color:var(--text3);margin-top:8px">El resumen muestra, de cada insumo por separado, cuánto entró y cuánto salió en el período.</div>
+      </div>
+      <div class="mp-section">
         <div class="mp-head"><div class="rep-section-label">Movimientos</div></div>
         <div class="mp-pills" id="mpTipo">
           <button class="rep-pill" data-tipo="ambos" onclick="_movsPdfSetTipo('ambos')">Entradas y salidas</button>
@@ -2152,8 +2161,8 @@
           <button class="mp-link" onclick="_movsPdfAllCats(true)">Todas</button><button class="mp-link" style="margin-left:0" onclick="_movsPdfAllCats(false)">Ninguna</button></div>
         <div class="mp-pills" id="mpCats"></div>
       </div>
-      <div class="mp-section">
-        <div class="mp-head"><div class="rep-section-label">Columnas del PDF</div>
+      <div class="mp-section" id="mpColsSec">
+        <div class="mp-head"><div class="rep-section-label">Columnas del detalle</div>
           <button class="mp-link" onclick="_movsPdfAllCols(true)">Todas</button><button class="mp-link" style="margin-left:0" onclick="_movsPdfAllCols(false)">Ninguna</button></div>
         <div class="mp-pills" id="mpCols"></div>
       </div>
@@ -2649,11 +2658,11 @@
   <button style="background:transparent;border:none;color:rgba(255,255,255,0.55);cursor:pointer;font-size:16px;padding:0 0 0 4px;line-height:1" onclick="dismissUpdateBanner()">×</button>
 </div>
 
-<script src="js/stock-monitoreo.js?v=6.16"></script>
-<script src="js/stock-pdf.js?v=6.16"></script>
+<script src="js/stock-monitoreo.js?v=6.17"></script>
+<script src="js/stock-pdf.js?v=6.17"></script>
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.16";
+const APP_VERSION = "6.17";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -9276,6 +9285,18 @@ async function exportContableMovsExcel(){
     ws['!cols']=[{wch:12},{wch:8},{wch:14},{wch:10},{wch:32},{wch:10},{wch:8},{wch:14},{wch:14},{wch:10},{wch:18},{wch:24},{wch:16}];
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"Entradas y Salidas");
+    // Segunda hoja: resumen por insumo (mismo cálculo que el PDF, sin totales
+    // generales: cada insumo por separado). La primera hoja no cambia.
+    const res=[["Resumen por insumo — CIMA"],[d.mesLabel+" · "+d.centerLabel],[],
+      ["Insumo","Categoría","Unidad","Entradas","Salidas","Traslados recibidos","Traslados enviados","Precio unitario","Gasto real"]];
+    _movsResumenPorInsumo(d.items).forEach(function(r){
+      res.push([r.name,r.cat,r.unit,r.ent,r.sal,r.trasIn,r.trasOut,r.precio>0?r.precio:'',r.gasto]);
+    });
+    res.push([]);
+    res.push(["Traslados: movimientos entre sucursales (no son compras ni consumo). Gasto real: salidas sin traslados × precio actual del insumo."]);
+    const ws2=XLSX.utils.aoa_to_sheet(res);
+    ws2['!cols']=[{wch:34},{wch:18},{wch:8},{wch:10},{wch:10},{wch:12},{wch:12},{wch:14},{wch:14}];
+    XLSX.utils.book_append_sheet(wb,ws2,"Resumen por insumo");
     _downloadXlsxWorkbook(wb,d.fileBase+".xlsx");
     toast("✓ Excel de entradas y salidas exportado");
   }catch(e){

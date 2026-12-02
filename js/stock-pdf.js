@@ -78,6 +78,10 @@ function _pdfSave(doc,filename){
   setTimeout(()=>{URL.revokeObjectURL(url);a.remove();},2000);
 }
 
+// Dinero en los PDF contables: siempre con 2 decimales ($3.351.852,70; antes
+// salía "$3.351.852,7" o "$276.225"), como lo espera un estudio contable.
+function _pdfMoney(n){ return "$"+Number(n||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+
 // ─── PDF de Entradas y Salidas: columnas y filtros elegibles ──────────────
 // Nombre corto de sucursal para la tabla (el completo ya figura en la caja de
 // datos): un nombre largo partía cada fila en dos renglones.
@@ -92,17 +96,62 @@ const MOVS_PDF_COLS=[
   {key:"insumo",    label:"Nombre del insumo",  head:"Insumo",       w:51, val:it=>it.m.supplyName||""},
   {key:"categoria", label:"Categoría",          head:"Categoría",    w:26, def:false, val:it=>it.cat},
   {key:"cantidad",  label:"Cantidad",           head:"Cantidad",     w:18, halign:"center", val:it=>(it.m.qty||0)+" "+it.unit},
-  {key:"precio",    label:"Precio unitario",    head:"Precio unit.", w:21, halign:"right",  val:it=>it.precio>0?"$"+fmt(it.precio):"—"},
-  {key:"monto",     label:"Monto",              head:"Monto",        w:22, halign:"right",  val:it=>it.esGasto?"$"+fmt(it.rowMonto):"—"},
+  {key:"precio",    label:"Precio unitario",    head:"Precio unit.", w:21, halign:"right",  val:it=>it.precio>0?_pdfMoney(it.precio):"—"},
+  {key:"monto",     label:"Monto",              head:"Monto",        w:22, halign:"right",  val:it=>it.esGasto?_pdfMoney(it.rowMonto):"—"},
   {key:"traslado",  label:"Traslado",           head:"Traslado",     w:17, halign:"center", val:it=>it.m.traslado?"Sí":"—"},
   {key:"proveedor", label:"Proveedor",          head:"Proveedor",    w:26, val:it=>it.m.proveedorName||""},
   {key:"nota",      label:"Nota",               head:"Nota",         w:24, val:it=>it.m.note||""},
   {key:"usuario",   label:"Usuario",            head:"Usuario",      w:18, val:it=>(it.m.user||"").split("@")[0]},
 ];
-// Opciones por defecto = exactamente el PDF de siempre (todas las columnas
-// originales, todos los movimientos tildados). La categoría es opcional.
+// ─── Resumen por insumo (V6.17, pedido del estudio contable) ─────────────
+// Una fila por insumo con cuánto ENTRÓ y cuánto SALIÓ en los movimientos
+// dados (los mismos del detalle: tildados del mes/sucursal y filtrados).
+// Los traslados entre sucursales van en columnas aparte: no son compras ni
+// consumo. Gasto real = mismo criterio que el detalle (salidas que no son
+// traslado × precio). SIN totales generales ni subtotales: cada insumo por
+// separado, ordenado por categoría y nombre. Lo usan el PDF y el Excel.
+function _movsResumenPorInsumo(items){
+  const map=new Map();
+  items.forEach(function(it){
+    const m=it.m, key=m.supplyId||("nombre:"+(m.supplyName||""));
+    let r=map.get(key);
+    if(!r){ r={supplyId:m.supplyId||"",name:"",cat:it.cat,unit:it.unit,precio:it.precio,ent:0,sal:0,trasIn:0,trasOut:0,gasto:0,movs:0}; map.set(key,r); }
+    if(m.supplyName) r.name=m.supplyName; // los movimientos vienen en orden cronológico: queda el nombre más reciente
+    const q=Number(m.qty)||0;
+    if(m.traslado){ if(m.type==="entrada") r.trasIn+=q; else r.trasOut+=q; }
+    else if(m.type==="entrada") r.ent+=q; else r.sal+=q;
+    if(it.esGasto) r.gasto+=it.rowMonto;
+    r.movs++;
+  });
+  return [...map.values()].sort(function(a,b){ return a.cat.localeCompare(b.cat,"es")||a.name.localeCompare(b.name,"es"); });
+}
+// Columnas del resumen. `show(o)`: según los filtros (solo entradas → sin
+// salidas ni gasto; sin traslados → sin esas columnas). Con todas suman 269.
+const MOVS_RES_COLS=[
+  {key:"insumo",  head:"Insumo",              w:78, val:r=>r.name},
+  {key:"cat",     head:"Categoría",           w:36, val:r=>r.cat},
+  {key:"unidad",  head:"Unidad",              w:16, halign:"center", val:r=>r.unit},
+  {key:"ent",     head:"Entradas",            w:20, halign:"center", show:o=>o.tipo!=="salida", val:r=>fmt(r.ent)},
+  {key:"sal",     head:"Salidas",             w:20, halign:"center", show:o=>o.tipo!=="entrada", val:r=>fmt(r.sal)},
+  {key:"tin",     head:"Traslados\nrecibidos", w:24, halign:"center", show:o=>o.traslados&&o.tipo!=="salida", val:r=>fmt(r.trasIn)},
+  {key:"tout",    head:"Traslados\nenviados",  w:24, halign:"center", show:o=>o.traslados&&o.tipo!=="entrada", val:r=>fmt(r.trasOut)},
+  {key:"precio",  head:"Precio unit.",        w:24, halign:"right",  val:r=>r.precio>0?_pdfMoney(r.precio):"—"},
+  {key:"gasto",   head:"Gasto real",          w:27, halign:"right",  show:o=>o.tipo!=="entrada", val:r=>_pdfMoney(r.gasto)},
+];
+// Anchos proporcionales al ancho base que suman exactamente `usable` (la
+// última columna absorbe el redondeo) — mismo criterio que el detalle.
+function _movsPdfColStyles(cols,usable){
+  const baseW=cols.reduce((a,c)=>a+c.w,0), st={}; let acc=0;
+  cols.forEach((c,i)=>{
+    const w=i<cols.length-1?Math.floor(c.w*usable/baseW*10)/10:Math.round((usable-acc)*10)/10;
+    acc+=w; st[i]=Object.assign({cellWidth:w},c.halign?{halign:c.halign}:{});
+  });
+  return st;
+}
+// Opciones por defecto: resumen por insumo + el detalle de siempre (todas las
+// columnas originales, todos los movimientos tildados). La categoría es opcional.
 function _movsPdfDefaults(){
-  return {tipo:"ambos", traslados:true, catsOff:new Set(), cols:new Set(MOVS_PDF_COLS.filter(c=>c.def!==false).map(c=>c.key))};
+  return {contenido:"ambos", tipo:"ambos", traslados:true, catsOff:new Set(), cols:new Set(MOVS_PDF_COLS.filter(c=>c.def!==false).map(c=>c.key))};
 }
 // Aplica los filtros a los datos compartidos y recalcula los totales sobre lo filtrado.
 function _movsPdfApply(d,o){
@@ -142,6 +191,8 @@ function closeMovsPdfModal(e){
 }
 function _movsPdfRender(){
   const o=_movsPdfOpts; if(!o) return;
+  document.querySelectorAll("#mpContenido .rep-pill").forEach(b=>b.classList.toggle("active",b.dataset.cont===o.contenido));
+  const colsSec=document.getElementById("mpColsSec"); if(colsSec) colsSec.style.display=o.contenido==="resumen"?"none":"";
   document.querySelectorAll("#mpTipo .rep-pill").forEach(b=>b.classList.toggle("active",b.dataset.tipo===o.tipo));
   document.getElementById("mpCats").innerHTML=_movsPdfCats.map(c=>
     `<span class="fmt-pill${o.catsOff.has(c)?"":" active"}" data-cat="${escAttr(c)}" onclick="_movsPdfToggleCat(this.dataset.cat)">${escHtml(c)}</span>`).join("");
@@ -151,12 +202,19 @@ function _movsPdfRender(){
   const f=_movsPdfApply(_pracMovExportData(),o);
   const sum=document.getElementById("mpSummary"), btn=document.getElementById("mpGenBtn");
   let msg, ok=true;
-  if(!o.cols.size){ msg="⚠️ Elegí al menos una columna"; ok=false; }
+  const conDetalle=o.contenido!=="resumen", conResumen=o.contenido!=="detalle";
+  if(conDetalle&&!o.cols.size){ msg="⚠️ Elegí al menos una columna"; ok=false; }
   else if(!f.items.length){ msg="⚠️ Ningún movimiento coincide con estos filtros"; ok=false; }
-  else msg=`Se van a exportar ${f.items.length} movimiento${f.items.length!==1?"s":""} · ${o.cols.size} columna${o.cols.size!==1?"s":""}`;
+  else{
+    const nIns=conResumen?_movsResumenPorInsumo(f.items).length:0;
+    msg=`Se van a exportar ${f.items.length} movimiento${f.items.length!==1?"s":""}`
+      +(conResumen?` · resumen de ${nIns} insumo${nIns!==1?"s":""}`:"")
+      +(conDetalle?` · ${o.cols.size} columna${o.cols.size!==1?"s":""}`:"");
+  }
   sum.textContent=msg; sum.classList.toggle("warn",!ok);
   btn.disabled=!ok; btn.style.opacity=ok?"":".5";
 }
+function _movsPdfSetContenido(c){ _movsPdfOpts.contenido=c; _movsPdfRender(); }
 function _movsPdfSetTipo(t){ _movsPdfOpts.tipo=t; _movsPdfRender(); }
 function _movsPdfSetTraslados(v){ _movsPdfOpts.traslados=v; _movsPdfRender(); }
 function _movsPdfToggleCat(c){ const s=_movsPdfOpts.catsOff; if(s.has(c)) s.delete(c); else s.add(c); _movsPdfRender(); }
@@ -181,7 +239,8 @@ async function exportContableMovsPDF(opts){
   const d=_movsPdfApply(base,o);
   if(!d.items.length){toast("⚠️ Ningún movimiento coincide con los filtros elegidos");return;}
   const cols=MOVS_PDF_COLS.filter(c=>o.cols.has(c.key));
-  if(!cols.length){toast("⚠️ Elegí al menos una columna");return;}
+  const conDetalle=o.contenido!=="resumen", conResumen=o.contenido!=="detalle";
+  if(conDetalle&&!cols.length){toast("⚠️ Elegí al menos una columna");return;}
   if(!window.jspdf){toast("⚠️ Librería PDF no cargada, intentá de nuevo");return;}
   toast("Generando PDF…");
   try{
@@ -196,7 +255,7 @@ async function exportContableMovsPDF(opts){
       {label:"PERÍODO",val:d.mesLabel},
       {label:"SUCURSAL",val:d.centerLabel},
       {label:"MOVIMIENTOS",val:d.items.length===totalMes?String(d.items.length):d.items.length+" de "+totalMes+" (selección)"},
-      {label:"GASTO REAL",val:"$"+fmt(d.monto)},
+      {label:"GASTO REAL",val:_pdfMoney(d.monto)},
     ]);
     // Filtros aplicados, escritos en el PDF para que se sepa qué incluye
     const filtros=_movsPdfFilterLabel(o,allCats);
@@ -209,50 +268,94 @@ async function exportContableMovsPDF(opts){
       y+=lines.length*3.4+3;
     }
 
-    // Anchos: proporcionales al ancho base de cada columna elegida, ajustados
-    // para sumar exactamente el ancho útil (la última absorbe el redondeo).
-    const usable=pageW-mg*2;
-    const baseW=cols.reduce((a,c)=>a+c.w,0);
-    const columnStyles={}; let acc=0;
-    cols.forEach((c,i)=>{
-      const w=i<cols.length-1?Math.floor(c.w*usable/baseW*10)/10:Math.round((usable-acc)*10)/10;
-      acc+=w;
-      columnStyles[i]=Object.assign({cellWidth:w},c.halign?{halign:c.halign}:{});
-    });
-    const tipoIdx=cols.findIndex(c=>c.key==="tipo");
-    doc.autoTable({startY:y,margin:{left:mg,right:mg,top:mg+4,bottom:16},
-      head:[cols.map(c=>c.head)],
-      body:d.items.map(it=>cols.map(c=>c.val(it))),
-      showHead:"everyPage",
-      // Una fila nunca se parte entre dos hojas: si no entra entera, pasa completa a la siguiente
-      rowPageBreak:"avoid",
-      headStyles:{fillColor:C.navy,textColor:255,fontStyle:"bold",fontSize:7.4,cellPadding:{top:3,bottom:3,left:2,right:2},overflow:"visible"},
-      bodyStyles:{fontSize:7.3,textColor:C.dark,cellPadding:2.4,overflow:"linebreak",valign:"middle"},
-      alternateRowStyles:{fillColor:C.bgBlue},
-      columnStyles,
-      didParseCell:(data)=>{
-        if(data.section==="body"&&data.column.index===tipoIdx){
-          data.cell.styles.fontStyle="bold";
-          data.cell.styles.textColor=data.cell.raw==="Entrada"?C.green:C.red;
-        }
-      }
-    });
-    y=doc.lastAutoTable.finalY+8;
+    const usableW=pageW-mg*2;
+    // Título de sección; si no entra con al menos un renglón de tabla, va a la hoja siguiente
+    const secTitle=(title,sub)=>{
+      if(y>pageH-40){doc.addPage();y=mg+6;}
+      doc.setFont("helvetica","bold");doc.setFontSize(10);doc.setTextColor(...C.navy);
+      doc.text(title,mg,y);
+      if(sub){doc.setFont("helvetica","normal");doc.setFontSize(7.4);doc.setTextColor(...C.gray2);doc.text(sub,mg,y+4.6);}
+      y+=sub?9:6;
+    };
+    const tableHead={fillColor:C.navy,textColor:255,fontStyle:"bold",fontSize:7.4,cellPadding:{top:3,bottom:3,left:2,right:2},overflow:"visible"};
+    const tableBody={fontSize:7.3,textColor:C.dark,cellPadding:2.4,overflow:"linebreak",valign:"middle"};
 
-    // ── Barra de totales (sobre lo filtrado), nunca partida ──
-    if(y>pageH-38){doc.addPage();y=mg+5;}
-    doc.setFillColor(...C.navy);doc.roundedRect(mg,y,pageW-mg*2,16,2,2,"F");
-    doc.setTextColor(...C.white);doc.setFontSize(8.6);doc.setFont("helvetica","bold");
-    doc.text("ENTRADAS: "+fmt(d.ent)+" u.",mg+6,y+10);
-    doc.text("SALIDAS: "+fmt(d.sal)+" u.",mg+62,y+10);
-    doc.setFontSize(8);doc.text("GASTO REAL DEL PERÍODO",pageW-mg-70,y+10,{align:"right"});
-    doc.setFontSize(12.5);doc.text("$"+fmt(d.monto),pageW-mg-6,y+10.4,{align:"right"});
-    y+=21;
-    doc.setTextColor(...C.gray2);doc.setFontSize(6.8);doc.setFont("helvetica","normal");
-    doc.text("Gasto real: salidas valorizadas al precio actual de cada insumo, sin contar traslados entre sucursales.",mg,y);
+    // ── Resumen por insumo: cada insumo por separado, sin totales generales ──
+    if(conResumen){
+      const rows=_movsResumenPorInsumo(d.items);
+      const rcols=MOVS_RES_COLS.filter(c=>!c.show||c.show(o));
+      secTitle("RESUMEN POR INSUMO",rows.length+" insumo"+(rows.length!==1?"s":"")+" · cantidades que entraron y salieron de cada uno en el período");
+      const entIdx=rcols.findIndex(c=>c.key==="ent"), salIdx=rcols.findIndex(c=>c.key==="sal");
+      doc.autoTable({startY:y,margin:{left:mg,right:mg,top:mg+4,bottom:16},
+        head:[rcols.map(c=>c.head)],
+        body:rows.map(r=>rcols.map(c=>c.val(r))),
+        showHead:"everyPage",
+        rowPageBreak:"avoid",
+        headStyles:Object.assign({},tableHead,{overflow:"linebreak",valign:"middle"}), bodyStyles:tableBody,
+        alternateRowStyles:{fillColor:C.bgBlue},
+        columnStyles:_movsPdfColStyles(rcols,usableW),
+        didParseCell:(data)=>{
+          if(data.section==="head"){ const h=rcols[data.column.index].halign; if(h) data.cell.styles.halign=h; return; }
+          if(data.section!=="body") return;
+          if(data.column.index===entIdx){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.green;}
+          if(data.column.index===salIdx){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.red;}
+        }
+      });
+      y=doc.lastAutoTable.finalY+5;
+      if(y>pageH-24){doc.addPage();y=mg+5;}
+      doc.setTextColor(...C.gray2);doc.setFontSize(6.8);doc.setFont("helvetica","normal");
+      doc.text("Traslados: movimientos entre sucursales (no son compras ni consumo). Gasto real: salidas sin traslados × precio actual del insumo.",mg,y);
+      y+=8;
+    }
+
+    // ── Detalle de movimientos (el PDF de siempre) ──
+    if(conDetalle){
+      if(conResumen){ doc.addPage(); y=mg+6; secTitle("DETALLE DE MOVIMIENTOS",d.items.length+" movimiento"+(d.items.length!==1?"s":"")+" en orden cronológico"); }
+      // Anchos: proporcionales al ancho base de cada columna elegida, ajustados
+      // para sumar exactamente el ancho útil (la última absorbe el redondeo).
+      const usable=pageW-mg*2;
+      const baseW=cols.reduce((a,c)=>a+c.w,0);
+      const columnStyles={}; let acc=0;
+      cols.forEach((c,i)=>{
+        const w=i<cols.length-1?Math.floor(c.w*usable/baseW*10)/10:Math.round((usable-acc)*10)/10;
+        acc+=w;
+        columnStyles[i]=Object.assign({cellWidth:w},c.halign?{halign:c.halign}:{});
+      });
+      const tipoIdx=cols.findIndex(c=>c.key==="tipo");
+      doc.autoTable({startY:y,margin:{left:mg,right:mg,top:mg+4,bottom:16},
+        head:[cols.map(c=>c.head)],
+        body:d.items.map(it=>cols.map(c=>c.val(it))),
+        showHead:"everyPage",
+        // Una fila nunca se parte entre dos hojas: si no entra entera, pasa completa a la siguiente
+        rowPageBreak:"avoid",
+        headStyles:{fillColor:C.navy,textColor:255,fontStyle:"bold",fontSize:7.4,cellPadding:{top:3,bottom:3,left:2,right:2},overflow:"visible"},
+        bodyStyles:{fontSize:7.3,textColor:C.dark,cellPadding:2.4,overflow:"linebreak",valign:"middle"},
+        alternateRowStyles:{fillColor:C.bgBlue},
+        columnStyles,
+        didParseCell:(data)=>{
+          if(data.section==="body"&&data.column.index===tipoIdx){
+            data.cell.styles.fontStyle="bold";
+            data.cell.styles.textColor=data.cell.raw==="Entrada"?C.green:C.red;
+          }
+        }
+      });
+      y=doc.lastAutoTable.finalY+8;
+
+      // ── Barra de totales (sobre lo filtrado), nunca partida ──
+      if(y>pageH-38){doc.addPage();y=mg+5;}
+      doc.setFillColor(...C.navy);doc.roundedRect(mg,y,pageW-mg*2,16,2,2,"F");
+      doc.setTextColor(...C.white);doc.setFontSize(8.6);doc.setFont("helvetica","bold");
+      doc.text("ENTRADAS: "+fmt(d.ent)+" u.",mg+6,y+10);
+      doc.text("SALIDAS: "+fmt(d.sal)+" u.",mg+62,y+10);
+      doc.setFontSize(8);doc.text("GASTO REAL DEL PERÍODO",pageW-mg-70,y+10,{align:"right"});
+      doc.setFontSize(12.5);doc.text(_pdfMoney(d.monto),pageW-mg-6,y+10.4,{align:"right"});
+      y+=21;
+      doc.setTextColor(...C.gray2);doc.setFontSize(6.8);doc.setFont("helvetica","normal");
+      doc.text("Gasto real: salidas valorizadas al precio actual de cada insumo, sin contar traslados entre sucursales.",mg,y);
+    }
 
     _pdfDrawFooter(doc,"Control Contable · Entradas y Salidas");
-    _pdfSave(doc,d.fileBase+(filtros?"-filtrado":"")+".pdf");
+    _pdfSave(doc,d.fileBase+(o.contenido==="resumen"?"-resumen":"")+(filtros?"-filtrado":"")+".pdf");
     toast("✓ PDF de entradas y salidas exportado");
   }catch(e){
     console.error(e);toast("⚠️ Error al generar PDF");
