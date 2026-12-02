@@ -2162,9 +2162,10 @@
         <div class="mp-pills" id="mpCats"></div>
       </div>
       <div class="mp-section" id="mpColsSec">
-        <div class="mp-head"><div class="rep-section-label">Columnas del detalle</div>
+        <div class="mp-head"><div class="rep-section-label">Columnas</div>
           <button class="mp-link" onclick="_movsPdfAllCols(true)">Todas</button><button class="mp-link" style="margin-left:0" onclick="_movsPdfAllCols(false)">Ninguna</button></div>
         <div class="mp-pills" id="mpCols"></div>
+        <div style="font-size:.72rem;color:var(--text3);margin-top:8px">Lo que destildes no sale en ninguna parte del PDF. Fecha, sucursal, tipo, cantidad, proveedor, nota y usuario son del detalle; "Stock actual" es del resumen.</div>
       </div>
       <div class="mp-summary" id="mpSummary"></div>
     </div>
@@ -2658,11 +2659,11 @@
   <button style="background:transparent;border:none;color:rgba(255,255,255,0.55);cursor:pointer;font-size:16px;padding:0 0 0 4px;line-height:1" onclick="dismissUpdateBanner()">×</button>
 </div>
 
-<script src="js/stock-monitoreo.js?v=6.17"></script>
-<script src="js/stock-pdf.js?v=6.17"></script>
+<script src="js/stock-monitoreo.js?v=6.18"></script>
+<script src="js/stock-pdf.js?v=6.18"></script>
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.17";
+const APP_VERSION = "6.18";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -3050,7 +3051,8 @@ let _pracActivePrac = null;      // id of selected practice group
 let _pracCierreMes = null;       // "YYYY-MM" of active cierre
 let _pracMovCenter = 'Todas';    // 'GN' | 'Sarmiento' | 'Todas' — filtro de sucursal para Entradas y Salidas
 let _pracMovMes = null;          // "YYYY-MM" activo en Entradas y Salidas
-let _pracMovExcluded = new Set(); // ids de movimientos desmarcados manualmente (quedan afuera del export)
+let _pracSupExcluded = new Set(); // insumos destildados en Entradas y Salidas (quedan afuera del informe)
+let _pracSupQuery = "";           // buscador de esa lista (solo filtra lo que se ve, no lo que se exporta)
 let solicitudes = [];
 let _knownSolicitudIds = null; // null = primera carga, no notificar
 
@@ -9153,11 +9155,47 @@ function _pracMovList(){
   return all.sort(function(a,b){ return (b.date+(b.time||'')).localeCompare(a.date+(a.time||'')); });
 }
 
+// Lista para tildar (V6.18): INSUMOS, no movimientos. Todos los activos (con
+// 0 si en el período no se movieron) + los archivados que sí tuvieron
+// movimientos en el período (para no perder nada contable). Cada fila trae el
+// stock ACTUAL (hoy) de cada sucursal elegida. Orden: categoría y nombre.
+function _pracSupList(){
+  const movs=_pracMovList();
+  const centers=_pracMovCenter==='Todas'?CENTERS:[_pracMovCenter];
+  const agg=new Map();
+  movs.forEach(function(m){
+    let a=agg.get(m.supplyId); if(!a){ a={ent:0,sal:0,tras:0,name:m.supplyName||''}; agg.set(m.supplyId,a); }
+    const q=Number(m.qty)||0;
+    if(m.traslado) a.tras+=q; else if(m.type==='entrada') a.ent+=q; else a.sal+=q;
+  });
+  const row=function(id,name,cat,unit,precio){
+    const a=agg.get(id)||{ent:0,sal:0,tras:0};
+    const stock={}; centers.forEach(function(c){ stock[c]=Number(((cs[c]&&cs[c].stock)||{})[id])||0; });
+    return {id:id,name:name,cat:cat,unit:unit,precio:precio,stock:stock,ent:a.ent,sal:a.sal,tras:a.tras};
+  };
+  const out=[], seen=new Set();
+  supplies.forEach(function(s){
+    if(!s.active&&!agg.has(s.id)) return;
+    seen.add(s.id);
+    out.push(row(s.id,s.name,s.category||'Sin categoría',s.unit||'UND',s.price||0));
+  });
+  // movimientos de un insumo que ya no está en el catálogo: igual se listan
+  agg.forEach(function(a,id){ if(!seen.has(id)) out.push(row(id,a.name,'Sin categoría','UND',0)); });
+  return out.sort(function(a,b){ return a.cat.localeCompare(b.cat,'es')||a.name.localeCompare(b.name,'es'); });
+}
+function _pracSupNorm(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''); }
+function _pracSupVisible(list){
+  const q=_pracSupNorm(_pracSupQuery).trim();
+  if(!q) return list;
+  return list.filter(function(r){
+    const s=supplies.find(function(x){return x.id===r.id;});
+    return _pracSupNorm(r.name+' '+r.cat+' '+(s&&s.code||'')).includes(q);
+  });
+}
+
 function renderPracMovs(el){
   const today=new Date();
   if(!_pracMovMes) _pracMovMes=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`;
-  const rows=_pracMovList();
-  const mesLabel=_monthLabel(_pracMovMes);
 
   const selStyle="padding:8px 12px;border-radius:10px;border:1.5px solid #d1d5db;font-size:16px;font-weight:600;color:#1c1c1e;background:#fff;cursor:pointer";
   const filtersHtml=`<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
@@ -9171,62 +9209,68 @@ function renderPracMovs(el){
     <button class="btn btn-secondary" style="padding:8px 14px;font-size:.82rem" onclick="_pracMovToggleAll(false)">☐ Desmarcar todos</button>
     <button class="btn btn-primary" style="padding:8px 14px;font-size:.82rem" onclick="exportContableMovsExcel()">📊 Exportar Excel</button>
     <button class="btn btn-primary" style="padding:8px 14px;font-size:.82rem" onclick="openMovsPdfOptions()">📄 Exportar PDF</button>
+  </div>
+  <div style="position:relative;margin-bottom:12px">
+    <input id="pracSupSearch" type="search" placeholder="Buscar insumo por nombre, categoría o código…" value="${escAttr(_pracSupQuery)}"
+      oninput="_pracSupSetQuery(this.value)" autocomplete="off"
+      style="width:100%;box-sizing:border-box;padding:10px 14px;border-radius:12px;border:1.5px solid #d1d5db;font-size:16px;background:#fff">
   </div>`;
-
-  let selCount=0, montoSel=0;
-  rows.forEach(function(m){
-    if(_pracMovExcluded.has(m.id)) return;
-    selCount++;
-    if(m.type==='salida'&&!m.traslado){
-      const s=supplies.find(function(x){return x.id===m.supplyId;});
-      montoSel+=m.qty*(s?.price||0);
-    }
-  });
-
-  const totalBar=`<div class="prac-total-bar">
-    <div><div class="label">Seleccionados para exportar</div><div style="font-size:.72rem;opacity:.6;margin-top:2px">${escHtml(mesLabel)} · ${selCount} de ${rows.length} movimientos</div></div>
-    <div class="value">${_pracFmt(montoSel)}</div>
-  </div>`;
-
-  if(!rows.length){
-    el.innerHTML=filtersHtml+`<div style="padding:24px;text-align:center;color:var(--text3)">Sin movimientos registrados en este período.</div>`;
-    return;
-  }
-
-  const listHtml=rows.map(function(m){
-    const s=supplies.find(function(x){return x.id===m.supplyId;});
-    const unit=s?.unit||'UND';
-    const checked=!_pracMovExcluded.has(m.id);
-    const sign=m.type==='entrada'?'+':'−';
-    const icon=m.type==='entrada'?'📥':'📤';
-    const montoTag=(m.type==='salida'&&s?.price&&!m.traslado)?' · $'+fmt(m.qty*s.price):'';
-    const centerTag=_pracMovCenter==='Todas'?' · '+escHtml(m._center):'';
-    const trasladoTag=m.traslado?' · 🔀 Traslado':'';
+  el.innerHTML=filtersHtml+`<div id="pracSupTotals"></div>
+    <div style="font-size:.72rem;color:var(--text3);margin:-4px 2px 8px">Tildá los insumos que van al informe. El buscador solo filtra la lista: se exporta todo lo tildado. "Marcar/Desmarcar todos" se aplica a lo que muestra la lista.</div>
+    <div class="prac-card" style="margin-top:0"><div class="prac-card-body" style="padding:0" id="pracSupList"></div></div>`;
+  _pracSupRenderList();
+}
+// Solo la lista y los totales (sin reconstruir el buscador: no pierde el foco al escribir)
+function _pracSupRenderList(){
+  const listEl=document.getElementById('pracSupList'); if(!listEl) return;
+  const all=_pracSupList(), vis=_pracSupVisible(all);
+  const multi=_pracMovCenter==='Todas';
+  const sucCorto=function(c){ return c==='GN'?'GN':'P-Sarmiento'; };
+  if(!all.length){ listEl.innerHTML=`<div style="padding:24px;text-align:center;color:var(--text3)">No hay insumos activos.</div>`; _pracSupRenderTotals(all); return; }
+  if(!vis.length){ listEl.innerHTML=`<div style="padding:24px;text-align:center;color:var(--text3)">Ningún insumo coincide con "${escHtml(_pracSupQuery)}".</div>`; _pracSupRenderTotals(all); return; }
+  listEl.innerHTML=vis.map(function(r){
+    const checked=!_pracSupExcluded.has(r.id);
+    const tot=Object.values(r.stock).reduce(function(a,b){return a+b;},0);
+    const stockHtml=multi
+      ? Object.keys(r.stock).map(function(c){ return `<span style="color:#8e8e93">${sucCorto(c)}</span> <b>${fmt(r.stock[c])}</b>`; }).join(' · ')+` · <span style="color:#8e8e93">Total</span> <b>${fmt(tot)}</b>`
+      : `<span style="color:#8e8e93">Stock actual</span> <b>${fmt(tot)}</b>`;
+    const movHtml=(r.ent||r.sal||r.tras)
+      ? `<span style="color:#34c759;font-weight:700">+${fmt(r.ent)}</span> <span style="color:#ff3b30;font-weight:700">−${fmt(r.sal)}</span>${r.tras?` <span style="color:#8e8e93">· 🔀 ${fmt(r.tras)}</span>`:''}`
+      : `<span style="color:#c7c7cc">sin movimientos</span>`;
     return `<label style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid rgba(0,0,0,.06);cursor:pointer">
-      <input type="checkbox" ${checked?'checked':''} onchange="_pracMovToggle('${escAttr(m.id)}',this.checked)" style="width:18px;height:18px;flex-shrink:0">
-      <span style="flex-shrink:0">${icon}</span>
+      <input type="checkbox" ${checked?'checked':''} data-id="${escAttr(r.id)}" onchange="_pracSupToggle(this.dataset.id,this.checked)" style="width:18px;height:18px;flex-shrink:0">
       <div style="flex:1;min-width:0">
-        <div style="font-size:.85rem;font-weight:700;color:#1c1c1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(m.supplyName)}</div>
-        <div style="font-size:.7rem;color:#8e8e93">${fmtDate(m.date)} ${m.time||''}${centerTag}${trasladoTag}${montoTag}</div>
+        <div style="font-size:.85rem;font-weight:700;color:#1c1c1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.name)}</div>
+        <div style="font-size:.7rem;color:#8e8e93">${escHtml(r.cat)} · ${escHtml(r.unit)} · ${stockHtml}</div>
       </div>
-      <span style="flex-shrink:0;font-weight:800;color:${m.type==='entrada'?'#34c759':'#ff3b30'}">${sign}${m.qty} ${escHtml(unit)}</span>
+      <span style="flex-shrink:0;font-size:.82rem;text-align:right">${movHtml}</span>
     </label>`;
   }).join('');
-
-  el.innerHTML=filtersHtml+totalBar+`<div class="prac-card" style="margin-top:0"><div class="prac-card-body" style="padding:0">${listHtml}</div></div>`;
+  _pracSupRenderTotals(all);
+}
+function _pracSupRenderTotals(all){
+  const el=document.getElementById('pracSupTotals'); if(!el) return;
+  const sel=all.filter(function(r){ return !_pracSupExcluded.has(r.id); });
+  const d=_pracMovExportData();
+  el.innerHTML=`<div class="prac-total-bar">
+    <div><div class="label">Seleccionados para exportar</div><div style="font-size:.72rem;opacity:.6;margin-top:2px">${escHtml(_monthLabel(_pracMovMes))} · ${sel.length} de ${all.length} insumos · ${d.items.length} movimiento${d.items.length!==1?'s':''}</div></div>
+    <div class="value">${_pracFmt(d.monto)}</div>
+  </div>`;
 }
 
 function setPracMovCenter(val){ _pracMovCenter=val; renderContable(); }
 function setPracMovMes(val){ _pracMovMes=val; renderContable(); }
-function _pracMovToggle(id,checked){
-  if(checked) _pracMovExcluded.delete(id); else _pracMovExcluded.add(id);
-  renderContable();
+function _pracSupSetQuery(v){ _pracSupQuery=v; _pracSupRenderList(); }
+function _pracSupToggle(id,checked){
+  if(checked) _pracSupExcluded.delete(id); else _pracSupExcluded.add(id);
+  _pracSupRenderTotals(_pracSupList());
 }
+// Marcar/Desmarcar todos: sobre lo que muestra la lista (respeta el buscador)
 function _pracMovToggleAll(checkAll){
-  _pracMovList().forEach(function(m){
-    if(checkAll) _pracMovExcluded.delete(m.id); else _pracMovExcluded.add(m.id);
+  _pracSupVisible(_pracSupList()).forEach(function(r){
+    if(checkAll) _pracSupExcluded.delete(r.id); else _pracSupExcluded.add(r.id);
   });
-  renderContable();
+  _pracSupRenderList();
 }
 
 // Datos de la exportación de Entradas y Salidas: UNA sola fuente para el
@@ -9235,7 +9279,7 @@ function _pracMovToggleAll(checkAll){
 // "Gasto real" = salidas valorizadas al precio actual del insumo, sin contar
 // traslados entre sucursales (no son consumo).
 function _pracMovExportData(){
-  const rows=_pracMovList().filter(function(m){ return !_pracMovExcluded.has(m.id); })
+  const rows=_pracMovList().filter(function(m){ return !_pracSupExcluded.has(m.supplyId); })
     .sort(function(a,b){ return (a.date+(a.time||'')).localeCompare(b.date+(b.time||'')); });
   let ent=0,sal=0,monto=0;
   const items=rows.map(function(m){
@@ -9249,6 +9293,9 @@ function _pracMovExportData(){
   });
   return {
     items:items, ent:ent, sal:sal, monto:monto,
+    // Insumos tildados (aunque no tengan movimientos) con su stock actual: base del resumen por insumo
+    supRows:_pracSupList().filter(function(r){ return !_pracSupExcluded.has(r.id); }),
+    centers:_pracMovCenter==='Todas'?CENTERS.slice():[_pracMovCenter],
     mesLabel:_monthLabel(_pracMovMes),
     centerLabel:_pracMovCenter==='Todas'?'Todas las sucursales':((BRAND_THEMES[_pracMovCenter]&&BRAND_THEMES[_pracMovCenter].nombre)||_pracMovCenter),
     fileBase:"entradas-salidas-cima-"+(_pracMovCenter==='Todas'?'todas':_pracMovCenter)+"-"+(_pracMovMes||'')
@@ -9257,7 +9304,7 @@ function _pracMovExportData(){
 
 async function exportContableMovsExcel(){
   const d=_pracMovExportData();
-  if(!d.items.length){toast("⚠️ No hay movimientos seleccionados para exportar");return;}
+  if(!d.items.length&&!d.supRows.length){toast("⚠️ No hay insumos seleccionados para exportar");return;}
   toast("Generando Excel…");
   try{
     await _piLoadScript(LIB_XLSX);
@@ -9287,15 +9334,19 @@ async function exportContableMovsExcel(){
     XLSX.utils.book_append_sheet(wb,ws,"Entradas y Salidas");
     // Segunda hoja: resumen por insumo (mismo cálculo que el PDF, sin totales
     // generales: cada insumo por separado). La primera hoja no cambia.
+    // Stock actual: una columna por sucursal y, con las dos, además el total (V6.18)
+    const multi=d.centers.length>1;
+    const stockHead=d.centers.map(function(c){ return multi?"Stock actual "+(c==="GN"?"GN":"Pedernera-Sarmiento"):"Stock actual"; }).concat(multi?["Stock actual total"]:[]);
     const res=[["Resumen por insumo — CIMA"],[d.mesLabel+" · "+d.centerLabel],[],
-      ["Insumo","Categoría","Unidad","Entradas","Salidas","Traslados recibidos","Traslados enviados","Precio unitario","Gasto real"]];
-    _movsResumenPorInsumo(d.items).forEach(function(r){
-      res.push([r.name,r.cat,r.unit,r.ent,r.sal,r.trasIn,r.trasOut,r.precio>0?r.precio:'',r.gasto]);
+      ["Insumo","Categoría","Unidad","Entradas","Salidas","Traslados recibidos","Traslados enviados"].concat(stockHead,["Precio unitario","Gasto real"])];
+    _movsResumenPorInsumo(d.items,d.supRows).forEach(function(r){
+      const st=d.centers.map(function(c){ return (r.stock||{})[c]||0; });
+      res.push([r.name,r.cat,r.unit,r.ent,r.sal,r.trasIn,r.trasOut].concat(st,multi?[st.reduce(function(a,b){return a+b;},0)]:[],[r.precio>0?r.precio:'',r.gasto]));
     });
     res.push([]);
-    res.push(["Traslados: movimientos entre sucursales (no son compras ni consumo). Gasto real: salidas sin traslados × precio actual del insumo."]);
+    res.push(["Stock actual: unidades en stock al momento de exportar. Traslados: entre sucursales (no son compras ni consumo). Gasto real: salidas sin traslados × precio actual del insumo."]);
     const ws2=XLSX.utils.aoa_to_sheet(res);
-    ws2['!cols']=[{wch:34},{wch:18},{wch:8},{wch:10},{wch:10},{wch:12},{wch:12},{wch:14},{wch:14}];
+    ws2['!cols']=[{wch:34},{wch:18},{wch:8},{wch:10},{wch:10},{wch:12},{wch:12}].concat(stockHead.map(function(){return {wch:14};}),[{wch:14},{wch:14}]);
     XLSX.utils.book_append_sheet(wb,ws2,"Resumen por insumo");
     _downloadXlsxWorkbook(wb,d.fileBase+".xlsx");
     toast("✓ Excel de entradas y salidas exportado");
