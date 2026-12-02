@@ -9709,7 +9709,7 @@ async function openSystemStatus(){
         <div class="sys-row"><span class="k">Último respaldo</span><span class="v">${fmtDate(d.id)} · ${_kb(b)} <span class="sys-pill ${bar.cls}">${bar.pct.toFixed(0)}%</span></span></div>
         <div class="sys-note">Respaldo liviano (catálogo, stock y lotes) que hace la app cuando un administrador la abre; se puede restaurar desde Gestión. El respaldo completo es el del servidor.</div></div>`;
     }
-  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo diario</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Respaldo rápido (desde la app)</div><div class="sys-note">No se pudo leer: ${escHtml(e.message||String(e))}</div></div>`; }
   // ── 3. Dispositivos ──
   try{
     const q=await SYS_DOC().collection("dispositivos").orderBy("lastSeen","desc").limit(60).get({source:"server"});

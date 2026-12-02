@@ -28,9 +28,11 @@ BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup.js          # respaldo d
 BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup-volumen.js  # respaldo con volumen realista
 node test-restore.js         # respaldo → base vacía → restauración idéntica
 node e2e-backup-panel.js     # botón "Hacer respaldo ahora"
+node e2e-reglas.js           # firestore.rules: lo legítimo pasa, lo que pierde datos se bloquea (solo emulador de Firestore)
 node e2e-librerias.js        # librerías de CDN con integridad (SRI), xlsx/pdf.js reales y service worker (no necesita emuladores)
 ```
 
+- `e2e-reglas.js` hay que correrlo ANTES de pegar en la consola cualquier cambio de `firestore.rules` (copiarlo antes a `tests/e2e/`), y después `e2e-stock.js`/`e2e-pedido.js`/`e2e-monitoreo.js` con las reglas nuevas cargadas en el emulador.
 - `e2e-librerias.js` conviene correrlo cada vez que se cambie la versión o el hash de una librería de CDN.
 
 - `mksite.js` copia las apps a `site/` e inyecta la redirección a los emuladores (nada más cambia).
