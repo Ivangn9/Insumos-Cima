@@ -2,7 +2,7 @@ importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
 
 // ── Auto-update: keep this in sync with APP_VERSION in stock-insumos.html ────
-const APP_VERSION = '6.15';
+const APP_VERSION = '6.16';
 const CACHE_NAME  = 'cima-' + APP_VERSION;
 
 // Activate the new SW immediately — don't wait for tabs to close
@@ -39,7 +39,9 @@ const CDN_ASSETS = [
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js'
 ];
-const LOCAL_ASSETS = /\/(stock-insumos\.html|manifest-insumos\.json|logo\.png|Fondo\.png|Iconogestioninsumos\.png)$/;
+// js/stock-*.js: partes del código de Stock separadas del HTML (V6.16). Se
+// piden con ?v=APP_VERSION, así una versión nunca mezcla archivos de otra.
+const LOCAL_ASSETS = /\/(stock-insumos\.html|manifest-insumos\.json|logo\.png|Fondo\.png|Iconogestioninsumos\.png|js\/stock-[a-z0-9-]+\.js)$/;
 
 function _isCacheable(url) {
   if (url.origin === self.location.origin) return LOCAL_ASSETS.test(url.pathname);

@@ -50,7 +50,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
     // ── Pedido ──
     const q=await browser.newPage();
-    await q.goto(BASE+'/pedido-insumos.html',{waitUntil:'networkidle0'});
+    await q.goto(BASE+'/pedido-insumos.html',{waitUntil:'load'}); await sleep(500);
     const r=await q.evaluate(()=>({jspdf:typeof (window.jspdf&&window.jspdf.jsPDF), at:!!(window.jspdf&&new window.jspdf.jsPDF().autoTable)}));
     ok(r.jspdf==='function'&&r.at,'Pedido: jsPDF + autotable cargaron con integrity');
     await q.close();
@@ -69,6 +69,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       cached:(await (await caches.open(n)).match('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'))?.type}),cacheName);
     ok(sw.ctrl,'service worker de Stock controlando la página');
     ok(sw.chart==='function'&&sw.jspdf==='function','con copia opaca vieja en caché, chart.js y jsPDF igual cargan (caché ahora: '+sw.cached+')');
+    // Sin conexión: la app (HTML + partes en js/) abre desde el caché
+    await sleep(800); // que termine de guardar lo pedido en el último recargo
+    await w.setCacheEnabled(false); // sin caché HTTP del navegador: solo cuenta el service worker
+    await w.setOfflineMode(true);
+    await w.reload({waitUntil:'load'}); await sleep(800);
+    const off=await w.evaluate(()=>({v:typeof APP_VERSION!=='undefined'?APP_VERSION:null, mon:typeof openSystemStatus, log:typeof _logClientError, pdf:typeof exportContableMovsPDF, pal:typeof _pdfPalette}));
+    ok(off.v&&off.mon==='function'&&off.log==='function'&&off.pdf==='function'&&off.pal==='object','sin conexión abre V'+off.v+' con sus partes de js/ (monitoreo y PDF) desde el caché');
+    await w.setOfflineMode(false);
     await ctx.close();
   }finally{ await browser.close(); }
   console.log(`${pass} PASS · ${fail} FAIL`);process.exit(fail?1:0);

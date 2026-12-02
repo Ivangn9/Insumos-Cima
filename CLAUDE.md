@@ -119,6 +119,17 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 
 Modal `#comparadorModal`, prefijo de funciones `_cp*` (cerca de `_pi*` en el código, cerca de la línea 4025). Permite subir hasta 10 Excel (uno por proveedor, columnas variables por archivo) y compara precio por insumo, emparejando entre archivos por similitud de nombre (reutiliza `_impNorm`/`_impSim`, umbral ajustable, default 95%). **No persiste nada en Firestore** — es una herramienta de trabajo puntual, el estado se pierde al cerrar el modal. No confundir con `_pi*` (Importar lista de precios), que sí actualiza el catálogo real.
 
+## Código de Stock separado en `js/` (V6.16, en curso)
+
+El `<script>` principal de `stock-insumos.html` se está separando por etapas en archivos `js/stock-*.js` (scripts clásicos, NO módulos ES: sus funciones y constantes siguen siendo globales, el HTML las llama igual). Etapa 1: `js/stock-monitoreo.js` (registro de errores, latido, panel Estado del sistema, umbrales de volumen) y `js/stock-pdf.js` (piezas comunes `_pdf*` + PDF de Entradas y Salidas). El código se movió sin cambiar una línea (verificado reconstruyendo el original).
+
+Reglas para mover más código:
+- Se cargan con `<script src="js/stock-X.js?v=APP_VERSION">` justo ANTES del script principal. El `?v=` tiene que ser igual a `APP_VERSION` (si no, un dispositivo puede mezclar un HTML nuevo con un archivo viejo del caché).
+- El service worker los guarda por `LOCAL_ASSETS` (`js/stock-*.js`): sin eso la app no abre sin conexión (comprobado).
+- Un bloque solo se puede mover si lo que ejecuta AL CARGAR no usa nada del script principal (sí puede usarlo dentro de funciones). `tests/test-modulos.js` lo controla junto con el `?v=`, el caché y nombres duplicados.
+- Las pruebas encuentran funciones en el HTML y en sus `js/` (`tests/extract.js`). Para buscar texto del código usar `extract.sources(HTML)`, no leer el HTML solo.
+- Después de mover: `node tests/run.js` y en Chrome `e2e-stock`, `e2e-monitoreo`, `e2e-librerias` (incluye abrir sin conexión).
+
 ## Librerías de CDN e integridad (V6.15 / Pedido 1.0.37)
 
 - Los `<script>` de cdnjs/jsdelivr llevan `integrity` (SRI, sha384) + `crossorigin="anonymous"`. Los de Firebase (`gstatic.com`) NO, a propósito: Google no publica hashes y un cambio de bytes dejaría la app sin abrir en todos los dispositivos.
@@ -134,7 +145,7 @@ Movimientos y pedidos se descargan completos al abrir la app. Con el volumen de 
 
 ## Pruebas (tests/)
 
-- `cd tests && npm install && node run.js`: 163 pruebas de lógica que extraen las funciones REALES de los dos HTML y las corren contra un Firestore simulado (`fakefs.js`). Las corre GitHub en cada PR (`.github/workflows/tests.yml`) y el despliegue del sitio las corre ANTES de publicar (si fallan, no se publica — también frena a `telicioso.html`, que se publica con el mismo workflow).
+- `cd tests && npm install && node run.js`: 173 pruebas de lógica que extraen las funciones REALES de los dos HTML y las corren contra un Firestore simulado (`fakefs.js`). Las corre GitHub en cada PR (`.github/workflows/tests.yml`) y el despliegue del sitio las corre ANTES de publicar (si fallan, no se publica — también frena a `telicioso.html`, que se publica con el mismo workflow).
 - Todo cambio en la lógica de guardado, lotes, fechas, exportaciones o historial debe sumar o ajustar su prueba. Si una prueba nueva usa más funciones del HTML, agregarlas a su lista de extracción.
 - Pruebas de punta a punta con emuladores + Chrome: `tests/e2e/` (manuales, ver `tests/README.md`).
 
