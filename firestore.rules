@@ -26,6 +26,10 @@ rules_version = '2';
 // exige pertenecer a insumos_users (antes solo isTeam(), mismo hueco que
 // MedTrack). Confirmado con cuenta de prueba real antes del fix: se podía
 // leer el catálogo completo con precios sin estar autorizado.
+// v6 (dic-2026) — Protección contra pérdida de datos en Stock de Insumos:
+// catálogo y centros no se borran ni pueden quedar vacíos/achicarse a la
+// mitad de golpe, historial de precios y respaldos rápidos no se borran,
+// borrar pedidos solo el admin. Ver el bloque "v6" más abajo.
 // ═══════════════════════════════════════════════════════════════
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -124,29 +128,77 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/insumos_users/$(request.auth.token.email.lower())));
     }
 
-    // Catálogo: el formulario público "Pedido de Insumos" (login anónimo)
-    // necesita LEERLO para armar el pedido — la lectura sigue abierta a
-    // cualquier autenticado a propósito. Solo el equipo AUTORIZADO lo escribe.
-    match /insumos_cima/supplies {
-      allow read: if request.auth != null;
-      allow write: if isAuthorizedInsumos();
+    // ── v6 (dic-2026): protección contra pérdida de datos ──
+    // OJO: en Firestore, si varias reglas coinciden con un documento, basta
+    // con que UNA permita. Por eso ya no hay un comodín insumos_cima/{doc=**}
+    // con escritura libre: cada nivel lleva sus propias condiciones.
+    //  - Catálogo y centros NUNCA se borran (la app no lo hace nunca; las
+    //    restauraciones de respaldo los reescriben, no los borran).
+    //  - El catálogo no puede quedar vacío ni perder más de la mitad de los
+    //    insumos de una vez (la app archiva, no borra insumos).
+    //  - Un centro siempre tiene stock (mapa) y no pierde más de la mitad de
+    //    sus claves de stock de una vez (la app nunca las borra); si los
+    //    movimientos ya se pasaron a documentos propios, no se puede volver
+    //    atrás (una versión vieja escribiría la lista vieja encima).
+    //  - El historial de precios (supplies/historial/{id}) no se borra.
+    //  - Borrar un pedido: solo el admin (igual que en la app).
+    // Las herramientas de servidor (respaldo, restauración) usan credenciales
+    // de administrador y no pasan por estas reglas.
+    function isValidCatalog(d) {
+      return d.data is list && d.data.size() > 0
+        && (!('suppliers' in d) || d.suppliers is list);
+    }
+    function catalogNotShrunk(d) {
+      return d.data.size() * 2 >= resource.data.data.size();
+    }
+    function isValidCenter(d) {
+      return d.stock is map
+        && (!('lotes' in d) || d.lotes is map)
+        && (!('movements' in d) || d.movements is list);
+    }
+    function centerNotShrunk(d) {
+      return (!('stock' in resource.data) || d.stock.size() * 2 >= resource.data.stock.size())
+        && (resource.data.get('movementsMigrated', false) != true || d.get('movementsMigrated', false) == true);
+    }
+    function isCentral(doc) {
+      return doc in ['supplies', 'center_GN', 'center_Sarmiento'];
+    }
+
+    // Documentos de primer nivel de insumos_cima (supplies, center_GN,
+    // center_Sarmiento, practicas_config, practicas_mes, entregas, sistema…).
+    // El catálogo (supplies) además lo LEE el formulario público de Pedido
+    // (login anónimo): esa lectura sigue abierta a cualquier autenticado.
+    match /insumos_cima/{doc} {
+      allow read: if isAuthorizedInsumos() || (doc == 'supplies' && request.auth != null);
+      allow create: if isAuthorizedInsumos()
+        && (doc != 'supplies' || isValidCatalog(request.resource.data))
+        && (!(doc in ['center_GN', 'center_Sarmiento']) || isValidCenter(request.resource.data));
+      allow update: if isAuthorizedInsumos()
+        && (doc != 'supplies' || (isValidCatalog(request.resource.data) && catalogNotShrunk(request.resource.data)))
+        && (!(doc in ['center_GN', 'center_Sarmiento']) || (isValidCenter(request.resource.data) && centerNotShrunk(request.resource.data)));
+      allow delete: if isAuthorizedInsumos() && !isCentral(doc);
     }
 
     // Pedidos enviados desde el formulario público: cualquiera autenticado
     // (incluye anónimo) puede CREAR un pedido y LEER la lista (para el visor
-    // de Pendientes/Entregados — transparencia global, ver commit del
-    // visor) — esto sigue abierto a propósito. Marcar como entregado o
-    // borrar sigue siendo solo del equipo AUTORIZADO.
+    // de Pendientes/Entregados — transparencia global) — abierto a propósito.
+    // Marcar como entregado: equipo AUTORIZADO. Borrar: solo el admin.
     match /insumos_cima/solicitudes_log/items/{item} {
       allow create: if request.auth != null && isValidSolicitud(request.resource.data);
       allow read: if request.auth != null;
-      allow update, delete: if isAuthorizedInsumos();
+      allow update: if isAuthorizedInsumos();
+      allow delete: if isAdmin();
     }
 
-    // Resto de Stock de Insumos (center_GN, center_Sarmiento, push_tokens,
-    // practicas_config, practicas_mes, entregas, …): solo el equipo autorizado.
-    match /insumos_cima/{doc=**} {
-      allow read, write: if isAuthorizedInsumos();
+    // Subcolecciones (movimientos de cada centro, historial de precios,
+    // entregas, sistema/errores, sistema/dispositivos, solicitudes…): equipo
+    // autorizado, salvo los borrados protegidos arriba.
+    // OJO: {rest=**} coincide también con CERO niveles (incluiría al propio
+    // documento de primer nivel): por eso {sub} obliga a estar dentro de
+    // una subcolección.
+    match /insumos_cima/{doc}/{sub}/{rest=**} {
+      allow read, create, update: if isAuthorizedInsumos();
+      allow delete: if isAuthorizedInsumos() && doc != 'supplies' && doc != 'solicitudes_log';
     }
 
     // Usuarios autorizados del Stock: cualquier cuenta del equipo puede LEER
@@ -158,9 +210,10 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Respaldos diarios del Stock
+    // Respaldos rápidos del Stock (navegador). v6: no se borran desde la app.
     match /cima_backups/{doc} {
-      allow read, write: if isAuthorizedInsumos();
+      allow read, create, update: if isAuthorizedInsumos();
+      allow delete: if false;
     }
 
     // Auditoría del Stock: solo se agrega, no se edita ni borra.

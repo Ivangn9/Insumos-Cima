@@ -52,8 +52,9 @@ const listDocs=async col=>{const r=await fetch('http://127.0.0.1:8085/v1/project
   if(tPanel<0) console.log('     DEBUG panel:',(await p.evaluate(()=>document.getElementById('sysBody').textContent)).slice(0,300));
   const txt=await p.evaluate(()=>document.getElementById('sysBody').textContent);
   ok(/supplies[\s\S]*KB/.test(txt)&&txt.includes('Proyección del catálogo'),'muestra tamaños y la proyección del catálogo');
-  console.log('     DEBUG respaldo:',(txt.match(/Respaldo diario[\s\S]{0,260}/)||[''])[0]);
-  ok(/Respaldo diario\s*hoy/.test(txt)&&txt.includes('Último respaldo01/12/2026'),'muestra el respaldo de hoy (lo genera el login del administrador, con fecha local)');
+  const hoyAR=new Date().toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'});
+  console.log('     DEBUG respaldo:',(txt.match(/Respaldo rápido[\s\S]{0,260}/)||[''])[0]);
+  ok(/Respaldo rápido \(desde la app\)\s*hoy/.test(txt)&&txt.includes('Último respaldo'+hoyAR),'muestra el respaldo de hoy (lo genera el login del administrador, con fecha local)');
   ok(txt.includes(ADMIN)&&txt.includes('todos al día'),'muestra el dispositivo con su versión');
   ok(txt.includes('funcionDePruebaInexistente')&&txt.includes('No se guardó'),'muestra los errores registrados');
   ok(txt.includes('Movimientos a revisar por fecha')&&txt.includes('figura 01/12/2026 22:10')&&!txt.includes('figura 29/11/2026'),'lista solo el movimiento cargado a las 22:10 para revisar');
