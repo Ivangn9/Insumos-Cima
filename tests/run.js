@@ -20,6 +20,7 @@ const PRUEBAS = [
   ["Entradas y Salidas: opciones del PDF", "test-movs-opts.js", [STOCK]],
   ["Historial de precios en documentos propios", "test-hist.js", [STOCK]],
   ["Estado del sistema: umbrales de volumen", "test-volumen.js", [STOCK]],
+  ["Código separado en js/: versión, caché y orden de carga", "test-modulos.js", [STOCK]],
   ["Fechas en hora local (Stock y Pedido)", "test-fechas.js", [STOCK, PEDIDO], { TZ: "America/Argentina/Buenos_Aires" }],
   ["Pedido: envío sin duplicados ni bloqueos", "test-pedido.js", [PEDIDO]],
   ["Pedido: reconexión del catálogo (orden malo)", "test-pedido-race-unit.js", [PEDIDO, "actual"]],

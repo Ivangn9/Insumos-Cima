@@ -3,7 +3,7 @@
 const vm=require('vm'),fs=require('fs');const extract=require('./extract');
 const [HTML,mode]=process.argv.slice(2);
 const SNAP=require('path').join(__dirname,'fixtures','movs-excel-snapshot.json');
-const src=fs.readFileSync(HTML,'utf8');
+const src=extract.sources(HTML).join('\n'); // todo el código: HTML + js/ que carga
 const hasPdf=src.includes('function exportContableMovsPDF');
 const names=['_pracMovList','exportContableMovsExcel','_monthLabel','fmt','fmtDate'];
 if(src.includes('function _pracMovExportData')) names.push('_pracMovExportData');

@@ -29,4 +29,7 @@ for(const f of ['pedido-insumos.html','stock-insumos.html']){
   fs.writeFileSync(path.join(site,f),h);
 }
 for(const f of ['logo.png','manifest.json','version.json','firebase-messaging-sw.js']) if(fs.existsSync(path.join(repo,f))) fs.copyFileSync(path.join(repo,f),path.join(site,f));
+// Partes del código separadas en js/ (V6.16): se copian tal cual
+if(fs.existsSync(path.join(repo,'js'))){ fs.mkdirSync(path.join(site,'js'),{recursive:true});
+  for(const f of fs.readdirSync(path.join(repo,'js'))) fs.copyFileSync(path.join(repo,'js',f),path.join(site,'js',f)); }
 console.log('sitio de prueba listo:',site);
