@@ -118,9 +118,22 @@ No reintroducir estos patrones, cada uno causó o podía causar pérdida de dato
 
 Modal `#comparadorModal`, prefijo de funciones `_cp*` (cerca de `_pi*` en el código, cerca de la línea 4025). Permite subir hasta 10 Excel (uno por proveedor, columnas variables por archivo) y compara precio por insumo, emparejando entre archivos por similitud de nombre (reutiliza `_impNorm`/`_impSim`, umbral ajustable, default 95%). **No persiste nada en Firestore** — es una herramienta de trabajo puntual, el estado se pierde al cerrar el modal. No confundir con `_pi*` (Importar lista de precios), que sí actualiza el catálogo real.
 
+## Librerías de CDN e integridad (V6.15 / Pedido 1.0.37)
+
+- Los `<script>` de cdnjs/jsdelivr llevan `integrity` (SRI, sha384) + `crossorigin="anonymous"`. Los de Firebase (`gstatic.com`) NO, a propósito: Google no publica hashes y un cambio de bytes dejaría la app sin abrir en todos los dispositivos.
+- Librerías a demanda: `LIB_XLSX` y `LIB_PDFJS` (URL + hash) se cargan con `_piLoadScript(lib)` (caché de promesas; si falla se puede reintentar). Nunca escribir la URL suelta en otro lado.
+- xlsx 0.20.3 desde `cdn.sheetjs.com` (la 0.18.5 de cdnjs/npm tiene CVE-2023-30533 y CVE-2024-22363; las versiones corregidas solo están en ese CDN). Misma API: comparado byte a byte el resultado de leer/escribir con 0.18.5.
+- pdf.js sigue en 3.11.174 con `getDocument({…, isEvalSupported:false})` (mitigación oficial de CVE-2024-4367). Pasar a 4.x implica módulos ES: no se hizo.
+- Service worker: una copia "opaca" en caché (de antes del SRI) no se entrega a un pedido CORS — sin eso, la primera apertura tras actualizar quedaba sin gráficos ni PDF (comprobado en `tests/e2e/e2e-librerias.js`, que falla sin el arreglo).
+- Al cambiar una versión: recalcular el hash (`curl -s URL | openssl dgst -sha384 -binary | openssl base64 -A`), actualizar también `CDN_ASSETS` del service worker si la URL está ahí, y correr `node e2e-librerias.js`.
+
+## Volumen y "carga liviana" (V6.15)
+
+Movimientos y pedidos se descargan completos al abrir la app. Con el volumen de dic-2026 (~1.000 movimientos, 168 pedidos / 117 con firma) no hace falta cambiarlo. El panel "Estado del sistema" → Volumen avisa con `_volumeLevel` (`VOL_WARN` = 5.000 movimientos o 600 pedidos con firma → amarillo; `VOL_BAD` = 15.000 / 1.500 → rojo). Al llegar al amarillo: carga liviana (movimientos por mes, firmas a pedido).
+
 ## Pruebas (tests/)
 
-- `cd tests && npm install && node run.js`: 157 pruebas de lógica que extraen las funciones REALES de los dos HTML y las corren contra un Firestore simulado (`fakefs.js`). Las corre GitHub en cada PR (`.github/workflows/tests.yml`) y el despliegue del sitio las corre ANTES de publicar (si fallan, no se publica — también frena a `telicioso.html`, que se publica con el mismo workflow).
+- `cd tests && npm install && node run.js`: 163 pruebas de lógica que extraen las funciones REALES de los dos HTML y las corren contra un Firestore simulado (`fakefs.js`). Las corre GitHub en cada PR (`.github/workflows/tests.yml`) y el despliegue del sitio las corre ANTES de publicar (si fallan, no se publica — también frena a `telicioso.html`, que se publica con el mismo workflow).
 - Todo cambio en la lógica de guardado, lotes, fechas, exportaciones o historial debe sumar o ajustar su prueba. Si una prueba nueva usa más funciones del HTML, agregarlas a su lista de extracción.
 - Pruebas de punta a punta con emuladores + Chrome: `tests/e2e/` (manuales, ver `tests/README.md`).
 
