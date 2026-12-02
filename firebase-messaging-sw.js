@@ -2,7 +2,7 @@ importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
 
 // ── Auto-update: keep this in sync with APP_VERSION in stock-insumos.html ────
-const APP_VERSION = '6.14';
+const APP_VERSION = '6.15';
 const CACHE_NAME  = 'cima-' + APP_VERSION;
 
 // Activate the new SW immediately — don't wait for tabs to close
@@ -56,7 +56,11 @@ self.addEventListener('fetch', event => {
   // segundo plano. El bump de APP_VERSION borra el cache viejo entero.
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await cache.match(event.request);
+    let cached = await cache.match(event.request);
+    // Los <script> con integrity (SRI) se piden en modo CORS: una copia
+    // "opaca" guardada antes (sin crossorigin) sería rechazada y la librería
+    // no cargaría. En ese caso se ignora y se usa la red.
+    if (cached && cached.type === 'opaque' && event.request.mode === 'cors') cached = null;
     const network = fetch(event.request).then(resp => {
       if (resp && (resp.ok || resp.type === 'opaque')) cache.put(event.request, resp.clone());
       return resp;

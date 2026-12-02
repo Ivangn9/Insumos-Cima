@@ -1,5 +1,5 @@
 {
-  "version": "1.0.36",
-  "date": "2026-12-01",
-  "changelog": "La fecha del pedido usa la hora local (de noche proponía la fecha de mañana)"
+  "version": "1.0.37",
+  "date": "2026-12-02",
+  "changelog": "Verificación de integridad de las librerías de PDF (seguridad)"
 }

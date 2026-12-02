@@ -31,9 +31,12 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-functions-compat.js"></script>
   <!-- Chart.js y jsPDF se usan recién al renderizar gráficas/exportar — defer no bloquea el arranque -->
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+  <!-- integrity (SRI): si el CDN sirviera otro archivo, el navegador lo bloquea. Firebase (gstatic) no lo lleva a propósito:
+       Google no publica hashes y un cambio de bytes dejaría la app sin abrir. Recalcular al cambiar versión:
+       curl -s URL | openssl dgst -sha384 -binary | openssl base64 -A -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js" integrity="sha384-vuyrTV5nkscLp1knFvt+FIHfKKzmROBq5reruhMRslauj54mW+l2B8b6szMN6lCL" crossorigin="anonymous"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -2648,7 +2651,7 @@
 
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.14";
+const APP_VERSION = "6.15";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -4098,12 +4101,28 @@ async function applyImport(){
 // El precio es de catálogo → único para ambas sucursales.
 let _piRows=[], _piTab='matched', _piThreshold=0.80, _piCols=null, _piRaw=null, _piFileName='', _piSupId='', _piNewSup='', _piStage='pick';
 
-function _piLoadScript(src){
-  return new Promise((res,rej)=>{
-    if(document.querySelector('script[data-pi="'+src+'"]')){ res(); return; }
+// Librerías que se cargan a demanda, con su hash de integridad (SRI): si el
+// CDN sirviera un archivo distinto, el navegador lo bloquea. Para actualizar
+// una: cambiar la URL y recalcular el hash
+//   curl -s URL | openssl dgst -sha384 -binary | openssl base64 -A
+// xlsx 0.20.3 (dic-2026): corrige CVE-2023-30533 / CVE-2024-22363 de la
+// 0.18.5 (las versiones corregidas solo se publican en cdn.sheetjs.com).
+const LIB_XLSX={src:'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+  sri:'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'};
+const LIB_PDFJS={src:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  sri:'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
+  worker:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'};
+const _piLoading={};
+function _piLoadScript(lib){
+  const src=typeof lib==='string'?lib:lib.src, sri=typeof lib==='string'?'':lib.sri;
+  if(_piLoading[src]) return _piLoading[src]; // ya cargada o cargándose
+  return _piLoading[src]=new Promise((res,rej)=>{
     const s=document.createElement('script');
     s.src=src; s.async=true; s.setAttribute('data-pi',src);
-    s.onload=()=>res(); s.onerror=()=>rej(new Error('No se pudo cargar la librería'));
+    if(sri){ s.integrity=sri; s.crossOrigin='anonymous'; }
+    s.onload=()=>res();
+    s.onerror=()=>{ s.remove(); delete _piLoading[src]; // permitir reintentar
+      rej(new Error('No se pudo cargar la librería (revisá la conexión)')); };
     document.head.appendChild(s);
   });
 }
@@ -4164,7 +4183,7 @@ async function _piOnFile(input){
 }
 
 async function _piParseExcel(file){
-  await _piLoadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+  await _piLoadScript(LIB_XLSX);
   if(typeof XLSX==='undefined') throw new Error('No se pudo iniciar el lector de Excel');
   const buf=await file.arrayBuffer();
   const wb=XLSX.read(buf,{type:'array'});
@@ -4210,12 +4229,14 @@ function _piBuildRows(){
 }
 
 async function _piParsePDF(file){
-  await _piLoadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+  await _piLoadScript(LIB_PDFJS);
   const lib=window.pdfjsLib||window['pdfjs-dist/build/pdf'];
   if(!lib) throw new Error('No se pudo iniciar el lector de PDF');
-  try{ lib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }catch(e){}
+  try{ lib.GlobalWorkerOptions.workerSrc=LIB_PDFJS.worker; }catch(e){}
   const buf=await file.arrayBuffer();
-  const pdf=await lib.getDocument({data:buf}).promise;
+  // isEvalSupported:false = mitigación oficial de CVE-2024-4367 (un PDF armado
+  // a propósito podía ejecutar código al leer sus fuentes) en pdf.js 3.x.
+  const pdf=await lib.getDocument({data:buf,isEvalSupported:false}).promise;
   const parsed=[];
   for(let p=1;p<=pdf.numPages;p++){
     const page=await pdf.getPage(p);
@@ -4555,7 +4576,7 @@ async function _cpOnFile(id,input){
   const status=document.getElementById('cpStatus-'+id);
   try{
     if(status) status.textContent='Leyendo Excel…';
-    await _piLoadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    await _piLoadScript(LIB_XLSX);
     if(typeof XLSX==='undefined') throw new Error('No se pudo iniciar el lector de Excel');
     const buf=await file.arrayBuffer();
     const wb=XLSX.read(buf,{type:'array'});
@@ -9049,7 +9070,7 @@ async function exportContableExcel(){
   }
   toast("Generando Excel…");
   try{
-    await _piLoadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    await _piLoadScript(LIB_XLSX);
     if(typeof XLSX==='undefined') throw new Error('No se pudo iniciar el generador de Excel');
 
     const pracs=_pracConfig.practicas||[];
@@ -9228,7 +9249,7 @@ async function exportContableMovsExcel(){
   if(!d.items.length){toast("⚠️ No hay movimientos seleccionados para exportar");return;}
   toast("Generando Excel…");
   try{
-    await _piLoadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    await _piLoadScript(LIB_XLSX);
     if(typeof XLSX==='undefined') throw new Error('No se pudo iniciar el generador de Excel');
 
     const aoa=[["Control de Entradas y Salidas de Insumos — CIMA"],[d.mesLabel+" · "+d.centerLabel],[],
@@ -9718,11 +9739,12 @@ async function openSystemStatus(){
   // ── 5. Volumen (datos en este dispositivo) ──
   const movGN=(cs.GN?.movements||[]).length, movS=(cs.Sarmiento?.movements||[]).length;
   const conFirma=solicitudes.filter(x=>x.firma).length;
-  html+=`<div class="sys-sec"><div class="rep-section-label">Volumen</div>
+  const vol=_volumeLevel(movGN+movS,conFirma);
+  html+=`<div class="sys-sec"><div class="rep-section-label">Volumen <span class="sys-pill ${vol.cls}">${vol.label}</span></div>
     <div class="sys-row"><span class="k">Insumos (activos / total)</span><span class="v">${supplies.filter(x=>x.active).length} / ${supplies.length}</span></div>
     <div class="sys-row"><span class="k">Movimientos GN · Pedernera-Sarmiento</span><span class="v">${movGN.toLocaleString("es-AR")} · ${movS.toLocaleString("es-AR")}</span></div>
     <div class="sys-row"><span class="k">Pedidos (con firma)</span><span class="v">${solicitudes.length.toLocaleString("es-AR")} (${conFirma})</span></div>
-    <div class="sys-note">Hoy todo esto se descarga completo cada vez que se abre la app; a medida que crece, la apertura es más lenta (mejora prevista en la Fase 2).</div></div>`;
+    <div class="sys-note">Movimientos y pedidos se descargan completos al abrir la app (después solo baja lo que cambió, por la caché del dispositivo). ${vol.note}</div></div>`;
   // ── 6. Movimientos posiblemente con fecha corrida ──
   const sus=_suspectNightMovs();
   if(sus.length){
@@ -9732,6 +9754,17 @@ async function openSystemStatus(){
       ${sus.length>40?`<div class="sys-note">…y ${sus.length-40} más.</div>`:""}</div>`;
   }
   body.innerHTML=html;
+}
+// Umbrales de "carga liviana" (dic-2026: ~1.000 movimientos y 117 firmas,
+// muy por debajo). Si se pasa el amarillo, conviene que la app deje de bajar
+// todo al abrir (movimientos por mes / firmas a pedido).
+const VOL_WARN={movs:5000,firmas:600}, VOL_BAD={movs:15000,firmas:1500};
+function _volumeLevel(movs,firmas){
+  if(movs>=VOL_BAD.movs||firmas>=VOL_BAD.firmas)
+    return {level:2,cls:"sys-bad",label:"conviene carga liviana YA",note:"El volumen ya es alto: la apertura de la app se va a notar lenta, sobre todo en celulares. Conviene implementar la carga liviana."};
+  if(movs>=VOL_WARN.movs||firmas>=VOL_WARN.firmas)
+    return {level:1,cls:"sys-warn",label:"planificar carga liviana",note:`Se pasó el umbral de aviso (${VOL_WARN.movs.toLocaleString("es-AR")} movimientos o ${VOL_WARN.firmas} pedidos con firma): conviene planificar la carga liviana.`};
+  return {level:0,cls:"sys-ok",label:"sin problema",note:`Con este volumen no hace falta cambiar nada; avisa en amarillo al llegar a ${VOL_WARN.movs.toLocaleString("es-AR")} movimientos o ${VOL_WARN.firmas} pedidos con firma.`};
 }
 // Migración del historial de precios a documentos propios. Pasos:
 //  1) respaldo completo del servidor (si falla, no se migra nada);

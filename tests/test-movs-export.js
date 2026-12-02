@@ -18,7 +18,7 @@ class FakePDF{constructor(o){this.o=o;this.pages=1;this.calls=[];this.texts=[];t
   output(k,o){this.saved=o&&o.filename;return 'blob';}save(n){this.saved=n;}}
 const ctx={console:{log(){},warn(){},error(){}},JSON,Math,Date,Object,Array,Set,Map,Promise,String,Number,Error,Intl,setTimeout,
   toast:m=>toasts.push(m),
-  _piLoadScript:async()=>{},XLSX:{utils:{aoa_to_sheet:a=>{captured=a;return {};},book_new:()=>({}),book_append_sheet(){}}},
+  _piLoadScript:async()=>{},LIB_XLSX:{src:"x",sri:""},XLSX:{utils:{aoa_to_sheet:a=>{captured=a;return {};},book_new:()=>({}),book_append_sheet(){}}},
   _downloadXlsxWorkbook(){},CENTERS:['GN','Sarmiento'],BRAND_THEMES:{GN:{nombre:'GN · Guardias Nacionales'},Sarmiento:{nombre:'Pedernera-Sarmiento'}},
   fetch:async()=>({ok:false}),FileReader:function(){},Image:function(){},
   navigator:{userAgent:'Mac'},URL:{createObjectURL:()=>'u',revokeObjectURL(){}},

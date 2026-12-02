@@ -28,7 +28,10 @@ BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup.js          # respaldo d
 BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup-volumen.js  # respaldo con volumen realista
 node test-restore.js         # respaldo → base vacía → restauración idéntica
 node e2e-backup-panel.js     # botón "Hacer respaldo ahora"
+node e2e-librerias.js        # librerías de CDN con integridad (SRI), xlsx/pdf.js reales y service worker (no necesita emuladores)
 ```
+
+- `e2e-librerias.js` conviene correrlo cada vez que se cambie la versión o el hash de una librería de CDN.
 
 - `mksite.js` copia las apps a `site/` e inyecta la redirección a los emuladores (nada más cambia).
 - `e2e-hist.js` (migración del historial con una versión vieja abierta a la vez) necesita además `site/stock-old.html`: la versión anterior generada con `mksite.js` desde un checkout viejo.
