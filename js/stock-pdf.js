@@ -92,7 +92,7 @@ function _movsSucCorto(c){ return c==="GN"?"GN":((BRAND_THEMES[c]&&BRAND_THEMES[
 const MOVS_PDF_COLS=[
   {key:"fecha",     label:"Fecha y hora",       head:"Fecha",        w:28, val:it=>fmtDate(it.m.date)+(it.m.time?" "+it.m.time:"")},
   {key:"sucursal",  label:"Sucursal",           head:"Sucursal",     w:29, val:it=>_movsSucCorto(it.m._center)},
-  {key:"tipo",      label:"Tipo",               head:"Tipo",         w:15, val:it=>it.m.type==="entrada"?"Entrada":"Salida"},
+  {key:"tipo",      label:"Tipo",               head:"Tipo",         w:15, val:it=>_movsTipoLabel(it.m)},
   {key:"insumo",    label:"Nombre del insumo",  head:"Insumo",       w:51, val:it=>it.m.supplyName||""},
   {key:"categoria", label:"Categoría",          head:"Categoría",    w:26, def:false, val:it=>it.cat},
   {key:"cantidad",  label:"Cantidad",           head:"Cantidad",     w:18, halign:"center", val:it=>(it.m.qty||0)+" "+it.unit},
@@ -100,11 +100,18 @@ const MOVS_PDF_COLS=[
   {key:"monto",     label:"Monto",              head:"Monto",        w:22, halign:"right",  val:it=>it.esGasto?_pdfMoney(it.rowMonto):"—"},
   {key:"traslado",  label:"Traslado",           head:"Traslado",     w:17, halign:"center", val:it=>it.m.traslado?"Sí":"—"},
   {key:"proveedor", label:"Proveedor",          head:"Proveedor",    w:26, val:it=>it.m.proveedorName||""},
-  {key:"nota",      label:"Nota",               head:"Nota",         w:24, val:it=>it.m.note||""},
+  {key:"nota",      label:"Nota",               head:"Nota",         w:24, val:it=>String(it.m.note||"").replace(/→/g,"->").replace(/−/g,"-")}, // la fuente del PDF no tiene "→" ni "−"
   {key:"usuario",   label:"Usuario",            head:"Usuario",      w:18, val:it=>(it.m.user||"").split("@")[0]},
-  // Solo del resumen por insumo (no es un dato de cada movimiento)
-  {key:"stock",     label:"Stock actual",       soloResumen:true},
+  // Solo del resumen por insumo (no es un dato de cada movimiento) — V6.19
+  {key:"stockIni",  label:"Stock inicial",      soloResumen:true},
+  {key:"ajuste",    label:"Ajustes",            soloResumen:true},
+  {key:"stockFin",  label:"Stock final",        soloResumen:true},
 ];
+// Tipo de un movimiento para mostrar: los ajustes (V6.19) no son ni compra ni consumo
+// (con guion común: la fuente del PDF no tiene el signo menos tipográfico "−")
+function _movsTipoLabel(m){ return m.ajuste?(m.type==="entrada"?"Ajuste +":"Ajuste -"):(m.type==="entrada"?"Entrada":"Salida"); }
+// Número con signo (ajustes): +3 / -2 / 0
+function _movsSigned(n){ n=Number(n)||0; return n>0?"+"+fmt(n):n<0?"-"+fmt(-n):"0"; }
 // Columnas que solo tienen sentido en el detalle (una fila = un movimiento)
 const MOVS_SOLO_DETALLE=["fecha","sucursal","tipo","cantidad","proveedor","nota","usuario"];
 // ─── Resumen por insumo (V6.17, pedido del estudio contable) ─────────────
@@ -114,20 +121,22 @@ const MOVS_SOLO_DETALLE=["fecha","sucursal","tipo","cantidad","proveedor","nota"
 // consumo. Gasto real = mismo criterio que el detalle (salidas que no son
 // traslado × precio). SIN totales generales ni subtotales: cada insumo por
 // separado, ordenado por categoría y nombre. Lo usan el PDF y el Excel.
-// V6.18: `base` = insumos tildados en la pantalla (con su stock actual): salen
-// en el resumen aunque en el período no hayan tenido movimientos.
+// V6.18: `base` = insumos tildados en la pantalla: salen en el resumen aunque
+// en el período no hayan tenido movimientos. V6.19: traen el stock al inicio
+// y al cierre del mes (ini/fin por sucursal); los ajustes van aparte (aj, neto).
 function _movsResumenPorInsumo(items,base){
   const map=new Map();
   (base||[]).forEach(function(b){
-    map.set(b.id,{supplyId:b.id,name:b.name,cat:b.cat,unit:b.unit,precio:b.precio,stock:b.stock||{},fromBase:true,ent:0,sal:0,trasIn:0,trasOut:0,gasto:0,movs:0});
+    map.set(b.id,{supplyId:b.id,name:b.name,cat:b.cat,unit:b.unit,precio:b.precio,ini:b.ini||{},fin:b.fin||{},fromBase:true,ent:0,sal:0,trasIn:0,trasOut:0,aj:0,gasto:0,movs:0});
   });
   items.forEach(function(it){
     const m=it.m, key=m.supplyId||("nombre:"+(m.supplyName||""));
     let r=map.get(key);
-    if(!r){ r={supplyId:m.supplyId||"",name:"",cat:it.cat,unit:it.unit,precio:it.precio,stock:{},ent:0,sal:0,trasIn:0,trasOut:0,gasto:0,movs:0}; map.set(key,r); }
+    if(!r){ r={supplyId:m.supplyId||"",name:"",cat:it.cat,unit:it.unit,precio:it.precio,ini:{},fin:{},ent:0,sal:0,trasIn:0,trasOut:0,aj:0,gasto:0,movs:0}; map.set(key,r); }
     if(!r.fromBase&&m.supplyName) r.name=m.supplyName; // sin catálogo: queda el nombre más reciente (orden cronológico)
     const q=Number(m.qty)||0;
     if(m.traslado){ if(m.type==="entrada") r.trasIn+=q; else r.trasOut+=q; }
+    else if(m.ajuste) r.aj+=m.type==="entrada"?q:-q;
     else if(m.type==="entrada") r.ent+=q; else r.sal+=q;
     if(it.esGasto) r.gasto+=it.rowMonto;
     r.movs++;
@@ -136,28 +145,50 @@ function _movsResumenPorInsumo(items,base){
 }
 // Columnas del resumen (V6.18): siguen los filtros (solo entradas → sin
 // salidas ni gasto; sin traslados → sin esas columnas) Y las columnas elegidas
-// en la ventana (Categoría, Traslado, Stock actual, Precio unitario, Monto =
-// gasto real). Insumo, unidad, entradas y salidas van siempre. Stock actual:
-// una columna por sucursal y, con las dos, además el total.
+// en la ventana (Categoría, Traslado, Stock inicial, Ajustes, Stock final,
+// Precio unitario, Monto = gasto real). Insumo, unidad, entradas y salidas van
+// siempre. V6.19: orden contable — stock inicial, lo que entró/salió en el mes,
+// ajustes y stock final. Con las dos sucursales, el stock va por sucursal +
+// total bajo un encabezado agrupado (`group`).
 function _movsResCols(o,centers){
-  const has=k=>o.cols.has(k), cols=[];
-  cols.push({key:"insumo",head:"Insumo",w:70,val:r=>r.name});
-  if(has("categoria")) cols.push({key:"cat",head:"Categoría",w:32,val:r=>r.cat});
+  const has=k=>o.cols.has(k), cols=[], cs_=centers||[], multi=cs_.length>1;
+  const sumC=obj=>cs_.reduce((a,c)=>a+((obj||{})[c]||0),0);
+  const stockCols=(key,titulo,campo)=>{
+    if(!multi){ cols.push({key:key+"_"+(cs_[0]||""),head:titulo.replace(" ","\n"),w:17,halign:"center",val:r=>fmt(sumC(r[campo]))}); return; }
+    // bajo el título del grupo alcanza con el nombre corto (el completo está en la caja de datos)
+    cs_.forEach(c=>cols.push({key:key+"_"+c,group:titulo,head:c==="GN"?"GN":"Sarmiento",w:16,halign:"center",val:r=>fmt((r[campo]||{})[c]||0)}));
+    cols.push({key:key+"_total",group:titulo,head:"Total",w:14,halign:"center",val:r=>fmt(sumC(r[campo]))});
+  };
+  cols.push({key:"insumo",head:"Insumo",w:54,val:r=>r.name});
+  if(has("categoria")) cols.push({key:"cat",head:"Categoría",w:28,val:r=>r.cat});
   cols.push({key:"unidad",head:"Unidad",w:15,halign:"center",val:r=>r.unit});
-  if(o.tipo!=="salida") cols.push({key:"ent",head:"Entradas",w:19,halign:"center",val:r=>fmt(r.ent)});
-  if(o.tipo!=="entrada") cols.push({key:"sal",head:"Salidas",w:19,halign:"center",val:r=>fmt(r.sal)});
+  if(has("stockIni")) stockCols("stockIni","Stock inicial","ini");
+  if(o.tipo!=="salida") cols.push({key:"ent",head:"Entradas",w:17,halign:"center",val:r=>fmt(r.ent)});
+  if(o.tipo!=="entrada") cols.push({key:"sal",head:"Salidas",w:17,halign:"center",val:r=>fmt(r.sal)});
   if(o.traslados&&has("traslado")){
-    if(o.tipo!=="salida") cols.push({key:"tin",head:"Traslados\nrecibidos",w:21,halign:"center",val:r=>fmt(r.trasIn)});
-    if(o.tipo!=="entrada") cols.push({key:"tout",head:"Traslados\nenviados",w:21,halign:"center",val:r=>fmt(r.trasOut)});
+    if(o.tipo!=="salida") cols.push({key:"tin",head:"Traslados\nrecibidos",w:19,halign:"center",val:r=>fmt(r.trasIn)});
+    if(o.tipo!=="entrada") cols.push({key:"tout",head:"Traslados\nenviados",w:19,halign:"center",val:r=>fmt(r.trasOut)});
   }
-  if(has("stock")){
-    const cs_=centers||[];
-    cs_.forEach(c=>cols.push({key:"stock_"+c,head:cs_.length>1?"Stock\n"+_movsSucCorto(c).replace("-","-\n"):"Stock\nactual",w:cs_.length>1?23:20,halign:"center",val:r=>fmt((r.stock||{})[c]||0)}));
-    if(cs_.length>1) cols.push({key:"stock_total",head:"Stock\ntotal",w:17,halign:"center",val:r=>fmt(cs_.reduce((a,c)=>a+((r.stock||{})[c]||0),0))});
-  }
+  if(has("ajuste")) cols.push({key:"aj",head:"Ajustes",w:16,halign:"center",val:r=>_movsSigned(r.aj)});
+  if(has("stockFin")) stockCols("stockFin","Stock final","fin");
   if(has("precio")) cols.push({key:"precio",head:"Precio unit.",w:22,halign:"right",val:r=>r.precio>0?_pdfMoney(r.precio):"—"});
-  if(has("monto")&&o.tipo!=="entrada") cols.push({key:"gasto",head:"Gasto real",w:25,halign:"right",val:r=>_pdfMoney(r.gasto)});
+  if(has("monto")&&o.tipo!=="entrada") cols.push({key:"gasto",head:"Gasto real",w:24,halign:"right",val:r=>_pdfMoney(r.gasto)});
   return cols;
+}
+// Encabezado de autotable para columnas con `group`: dos renglones (el grupo
+// abarca sus columnas; las columnas sin grupo ocupan los dos renglones).
+function _movsResHead(cols){
+  if(!cols.some(c=>c.group)) return [cols.map(c=>c.head)];
+  const r0=[], r1=[];
+  cols.forEach((c,i)=>{
+    if(!c.group){ r0.push({content:c.head,rowSpan:2}); return; }
+    if(i===0||cols[i-1].group!==c.group){
+      let n=0; while(i+n<cols.length&&cols[i+n].group===c.group) n++;
+      r0.push({content:c.group,colSpan:n});
+    }
+    r1.push(c.head);
+  });
+  return [r0,r1];
 }
 // Anchos proporcionales al ancho base que suman exactamente `usable` (la
 // última columna absorbe el redondeo) — mismo criterio que el detalle.
@@ -180,10 +211,14 @@ function _movsPdfApply(d,o){
     (o.tipo==="ambos"||it.m.type===o.tipo) &&
     (o.traslados||!it.m.traslado) &&
     !o.catsOff.has(it.cat));
-  let ent=0,sal=0,monto=0;
-  items.forEach(it=>{ if(it.m.type==="entrada") ent+=it.m.qty; else sal+=it.m.qty; if(it.esGasto) monto+=it.rowMonto; });
+  let ent=0,sal=0,aj=0,monto=0;
+  items.forEach(it=>{
+    if(it.m.ajuste) aj+=it.m.type==="entrada"?it.m.qty:-it.m.qty;
+    else if(it.m.type==="entrada") ent+=it.m.qty; else sal+=it.m.qty;
+    if(it.esGasto) monto+=it.rowMonto;
+  });
   const supRows=(d.supRows||[]).filter(r=>!o.catsOff.has(r.cat));
-  return Object.assign({},d,{items,ent,sal,monto,supRows});
+  return Object.assign({},d,{items,ent,sal,aj,monto,supRows});
 }
 // Texto de los filtros aplicados (vacío si no hay ninguno), para dejarlo escrito en el PDF.
 function _movsPdfFilterLabel(o,allCats){
@@ -312,32 +347,41 @@ async function exportContableMovsPDF(opts){
     if(conResumen){
       const rows=_movsResumenPorInsumo(d.items,d.supRows);
       const rcols=_movsResCols(o,d.centers);
-      secTitle("RESUMEN POR INSUMO",rows.length+" insumo"+(rows.length!==1?"s":"")+" · cantidades que entraron y salieron de cada uno en el período");
-      const entIdx=rcols.findIndex(c=>c.key==="ent"), salIdx=rcols.findIndex(c=>c.key==="sal");
+      secTitle("RESUMEN POR INSUMO",rows.length+" insumo"+(rows.length!==1?"s":"")+" · stock al inicio y al cierre del mes, y lo que entró y salió de cada uno");
+      const entIdx=rcols.findIndex(c=>c.key==="ent"), salIdx=rcols.findIndex(c=>c.key==="sal"), ajIdx=rcols.findIndex(c=>c.key==="aj");
       doc.autoTable({startY:y,margin:{left:mg,right:mg,top:mg+4,bottom:16},
-        head:[rcols.map(c=>c.head)],
+        head:_movsResHead(rcols),
         body:rows.map(r=>rcols.map(c=>c.val(r))),
         showHead:"everyPage",
         rowPageBreak:"avoid",
-        headStyles:Object.assign({},tableHead,{overflow:"linebreak",valign:"middle"}), bodyStyles:tableBody,
+        headStyles:Object.assign({},tableHead,{overflow:"linebreak",valign:"middle",fontSize:7,cellPadding:{top:2.2,bottom:2.2,left:1.2,right:1.2}}), bodyStyles:tableBody,
         alternateRowStyles:{fillColor:C.bgBlue},
         columnStyles:_movsPdfColStyles(rcols,usableW),
         didParseCell:(data)=>{
-          if(data.section==="head"){ const h=rcols[data.column.index].halign; if(h) data.cell.styles.halign=h; return; }
+          const col=rcols[data.column.index];
+          if(data.section==="head"){
+            if(data.cell.colSpan>1) data.cell.styles.halign="center";
+            else if(col.halign) data.cell.styles.halign=col.halign;
+            return;
+          }
           if(data.section!=="body") return;
+          const k=String(col.key);
           if(data.column.index===entIdx){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.green;}
           if(data.column.index===salIdx){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.red;}
-          if(String(rcols[data.column.index].key).startsWith("stock_")){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.navy;}
+          if(data.column.index===ajIdx&&data.cell.raw!=="0"){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=[180,83,9];}
+          if(k.startsWith("stockFin_")){data.cell.styles.fontStyle="bold";data.cell.styles.textColor=C.navy;}
+          if((k.startsWith("stockIni_")||k.startsWith("stockFin_"))&&String(data.cell.raw).startsWith("-")) data.cell.styles.textColor=C.red;
         }
       });
       y=doc.lastAutoTable.finalY+5;
       if(y>pageH-24){doc.addPage();y=mg+5;}
       doc.setTextColor(...C.gray2);doc.setFontSize(6.8);doc.setFont("helvetica","normal");
       const notas=[], ks=rcols.map(c=>String(c.key));
-      if(ks.some(k=>k.startsWith("stock_"))) notas.push("Stock actual: unidades en stock al momento de generar el informe");
+      if(ks.some(k=>k.startsWith("stockIni_")||k.startsWith("stockFin_"))) notas.push("Stock inicial y final: unidades al empezar y al terminar el mes");
+      if(ks.includes("aj")) notas.push("Ajustes: correcciones de stock (ajuste manual, lote eliminado, faltante al entregar un pedido), no son compras ni consumo");
       if(ks.includes("tin")||ks.includes("tout")) notas.push("Traslados: entre sucursales (no son compras ni consumo)");
-      if(ks.includes("gasto")) notas.push("Gasto real: salidas sin traslados × precio actual");
-      if(notas.length) doc.text(notas.join(". ")+".",mg,y);
+      if(ks.includes("gasto")) notas.push("Gasto real: salidas sin traslados ni ajustes × precio actual");
+      if(notas.length){ const nl=doc.splitTextToSize(notas.join(". ")+".",pageW-mg*2); doc.text(nl,mg,y); y+=nl.length*3; }
       y+=8;
     }
 
@@ -368,7 +412,7 @@ async function exportContableMovsPDF(opts){
         didParseCell:(data)=>{
           if(data.section==="body"&&data.column.index===tipoIdx){
             data.cell.styles.fontStyle="bold";
-            data.cell.styles.textColor=data.cell.raw==="Entrada"?C.green:C.red;
+            data.cell.styles.textColor=data.cell.raw==="Entrada"?C.green:String(data.cell.raw).startsWith("Ajuste")?[180,83,9]:C.red;
           }
         }
       });
@@ -380,11 +424,12 @@ async function exportContableMovsPDF(opts){
       doc.setTextColor(...C.white);doc.setFontSize(8.6);doc.setFont("helvetica","bold");
       doc.text("ENTRADAS: "+fmt(d.ent)+" u.",mg+6,y+10);
       doc.text("SALIDAS: "+fmt(d.sal)+" u.",mg+62,y+10);
+      if(d.aj) doc.text("AJUSTES: "+_movsSigned(d.aj)+" u.",mg+118,y+10);
       doc.setFontSize(8);doc.text("GASTO REAL DEL PERÍODO",pageW-mg-70,y+10,{align:"right"});
       doc.setFontSize(12.5);doc.text(_pdfMoney(d.monto),pageW-mg-6,y+10.4,{align:"right"});
       y+=21;
       doc.setTextColor(...C.gray2);doc.setFontSize(6.8);doc.setFont("helvetica","normal");
-      doc.text("Gasto real: salidas valorizadas al precio actual de cada insumo, sin contar traslados entre sucursales.",mg,y);
+      doc.text("Gasto real: salidas valorizadas al precio actual de cada insumo, sin contar traslados entre sucursales ni ajustes de stock.",mg,y);
     }
 
     _pdfDrawFooter(doc,"Control Contable · Entradas y Salidas");

@@ -16,6 +16,7 @@ const PRUEBAS = [
   ["Reportes: selector de insumos", "test-reporte.js", [STOCK]],
   ["Número de lote e Inventario por lote", "test-lotes.js", [STOCK]],
   ["Pedidos de CRS descontados de Pedernera-Sarmiento", "test-crs.js", [STOCK]],
+  ["Ajustes de stock como movimientos (ficha, lotes, pedidos, auditoría)", "test-ajustes.js", [STOCK], { TZ: "America/Argentina/Buenos_Aires" }],
   ["Entradas y Salidas: Excel idéntico y PDF", "test-movs-export.js", [STOCK, "check"]],
   ["Entradas y Salidas: opciones del PDF", "test-movs-opts.js", [STOCK]],
   ["Historial de precios en documentos propios", "test-hist.js", [STOCK]],
