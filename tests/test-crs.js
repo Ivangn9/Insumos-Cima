@@ -1,5 +1,5 @@
 const vm=require('vm');const {DB,FieldValue,FieldPath}=require('./fakefs');const extract=require('./extract');
-const code=extract(process.argv[2],['SOLICITUD_ABASTECIDA_DESDE','_stockCenterFor','markSolicitudEntregado','_lock','_unlock','_busy','_saveErrMsg','_logClientError','_errSeen','_errSessionCount','SYS_DOC','_deviceId','_deviceLabel','_ymdLocal','_centerKey','_txnBuildCenterData','_txnWriteCenterData','_movPush']);
+const code=extract(process.argv[2],['SOLICITUD_ABASTECIDA_DESDE','_stockCenterFor','markSolicitudEntregado','_lock','_unlock','_busy','_saveErrMsg','_logClientError','_errSeen','_errSessionCount','SYS_DOC','_deviceId','_deviceLabel','_ymdLocal','_centerKey','_txnBuildCenterData','_txnWriteCenterData','_movPush','_ajusteMov']);
 let pass=0,fail=0;const ok=(c,m)=>{c?pass++:fail++;console.log((c?'  PASS ':'  FAIL ')+m);};
 const db=new DB();
 db.store.set('insumos_cima/solicitudes_log/items/c1',{sector:'CRS',leido:false});

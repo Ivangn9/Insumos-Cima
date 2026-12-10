@@ -2165,7 +2165,7 @@
         <div class="mp-head"><div class="rep-section-label">Columnas</div>
           <button class="mp-link" onclick="_movsPdfAllCols(true)">Todas</button><button class="mp-link" style="margin-left:0" onclick="_movsPdfAllCols(false)">Ninguna</button></div>
         <div class="mp-pills" id="mpCols"></div>
-        <div style="font-size:.72rem;color:var(--text3);margin-top:8px">Lo que destildes no sale en ninguna parte del PDF. Fecha, sucursal, tipo, cantidad, proveedor, nota y usuario son del detalle; "Stock actual" es del resumen.</div>
+        <div style="font-size:.72rem;color:var(--text3);margin-top:8px">Lo que destildes no sale en ninguna parte del PDF. Fecha, sucursal, tipo, cantidad, proveedor, nota y usuario son del detalle; "Stock inicial", "Ajustes" y "Stock final" son del resumen.</div>
       </div>
       <div class="mp-summary" id="mpSummary"></div>
     </div>
@@ -2659,11 +2659,11 @@
   <button style="background:transparent;border:none;color:rgba(255,255,255,0.55);cursor:pointer;font-size:16px;padding:0 0 0 4px;line-height:1" onclick="dismissUpdateBanner()">×</button>
 </div>
 
-<script src="js/stock-monitoreo.js?v=6.18"></script>
-<script src="js/stock-pdf.js?v=6.18"></script>
+<script src="js/stock-monitoreo.js?v=6.19"></script>
+<script src="js/stock-pdf.js?v=6.19"></script>
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.18";
+const APP_VERSION = "6.19";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -3530,7 +3530,7 @@ function renderMovimientos(){
     return true;
   }).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
   let ent=0,sal=0,gasto=0;
-  filtered.forEach(m=>{const s=supplies.find(x=>x.id===m.supplyId);if(m.type==="entrada")ent+=m.qty;else{sal+=m.qty;if(!m.traslado)gasto+=m.qty*(s?.price||0);}});
+  filtered.forEach(m=>{if(m.ajuste)return;const s=supplies.find(x=>x.id===m.supplyId);if(m.type==="entrada")ent+=m.qty;else{sal+=m.qty;if(!m.traslado)gasto+=m.qty*(s?.price||0);}}); // ajustes (V6.19): no son compra, consumo ni gasto
   document.getElementById("mov-stat-entradas").textContent=ent;
   document.getElementById("mov-stat-salidas").textContent=sal;
   document.getElementById("mov-stat-gasto").textContent="$"+fmt(gasto);
@@ -3540,7 +3540,8 @@ function renderMovimientos(){
     const unit=s?.unit||"UND";
     const sign=m.type==="entrada"?"+":"−";
     const icon=m.type==="entrada"?"📥":"📤";
-    const gastoTag=m.type==="salida"&&s?.price&&!m.traslado?` · $${fmt(m.qty*s.price)}`:"";
+    const gastoTag=m.type==="salida"&&s?.price&&!m.traslado&&!m.ajuste?` · $${fmt(m.qty*s.price)}`:"";
+    const ajusteTag=m.ajuste?`<span class="mov-tag" title="Ajuste de stock: no es compra ni consumo">⚖️ Ajuste</span>`:"";
     const trasladoTag=m.traslado?`<span class="mov-tag" title="${m.type==="salida"?"Trasladado a "+escAttr((BRAND_THEMES[m.trasladoDestino]&&BRAND_THEMES[m.trasladoDestino].nombre)||m.trasladoDestino||""):"Trasladado desde "+escAttr((BRAND_THEMES[m.trasladoOrigen]&&BRAND_THEMES[m.trasladoOrigen].nombre)||m.trasladoOrigen||"")}">🔀 Traslado</span>`:"";
     const loteTag=(m.lotesConsumidos&&m.lotesConsumidos.length)
       ?`<span class="mov-tag" title="${escAttr(m.lotesConsumidos.map(function(c){return _loteLabel(c)+': '+c.qty;}).join(' · '))}">📦 ${m.lotesConsumidos.length>1?m.lotesConsumidos.length+' lotes':escHtml(_loteLabel(m.lotesConsumidos[0]))}</span>`
@@ -3557,7 +3558,7 @@ function renderMovimientos(){
           ${m.note?`<span class="mov-note">${escHtml(m.note)}</span>`:""}
           ${gastoTag?`<span class="mov-note" style="color:#1a8f3c">${gastoTag}</span>`:""}
           ${m.proveedorName?`<span class="mov-tag">🚚 ${escHtml(m.proveedorName)}</span>`:""}
-          ${trasladoTag}
+          ${trasladoTag}${ajusteTag}
           ${loteTag}
           ${userTag}
         </div>
@@ -3637,8 +3638,8 @@ function renderSalidasChart(){
     const dGN=[],dSarm=[];
     for(let i=chartDays-1;i>=0;i--){
       const d=new Date(now);d.setDate(d.getDate()-i);const key=_ymdLocal(d);
-      dGN.push((cs.GN.movements||[]).filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));
-      dSarm.push((cs.Sarmiento.movements||[]).filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));
+      dGN.push((cs.GN.movements||[]).filter(m=>m.type==="salida"&&!m.ajuste&&m.date===key).reduce((s,m)=>s+m.qty,0));
+      dSarm.push((cs.Sarmiento.movements||[]).filter(m=>m.type==="salida"&&!m.ajuste&&m.date===key).reduce((s,m)=>s+m.qty,0));
     }
     _charts.sd=new Chart(ctx,{type:"bar",data:{labels,datasets:[
       {label:"GN",data:dGN,backgroundColor:"rgba(0,113,227,0.55)",borderRadius:5,borderSkipped:false},
@@ -3647,13 +3648,13 @@ function renderSalidasChart(){
   }else{
     const movs=(cs[chartCenter]?.movements)||[];
     const data=[];
-    for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);const key=_ymdLocal(d);data.push(movs.filter(m=>m.type==="salida"&&m.date===key).reduce((s,m)=>s+m.qty,0));}
+    for(let i=chartDays-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);const key=_ymdLocal(d);data.push(movs.filter(m=>m.type==="salida"&&!m.ajuste&&m.date===key).reduce((s,m)=>s+m.qty,0));}
     _charts.sd=new Chart(ctx,{type:"bar",data:{labels,datasets:[{label:"Unidades",data,backgroundColor:"rgba(0,113,227,0.55)",borderRadius:7,borderSkipped:false}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.06)"},ticks:{font:{size:11}},beginAtZero:true}}}});
   }
 }
 function renderGastoCategoria(){
   const palette=["#0071e3","#34c759","#ff9500","#ff3b30","#af52de","#5ac8fa","#ff2d55","#A2845E"];
-  const getCatTotal=(movs,cat)=>movs.filter(m=>m.type==="salida"&&!m.traslado).reduce((s,m)=>{const sup=supplies.find(x=>x.id===m.supplyId&&x.category===cat);return s+(sup?m.qty*(sup.price||0):0);},0);
+  const getCatTotal=(movs,cat)=>movs.filter(m=>m.type==="salida"&&!m.traslado&&!m.ajuste).reduce((s,m)=>{const sup=supplies.find(x=>x.id===m.supplyId&&x.category===cat);return s+(sup?m.qty*(sup.price||0):0);},0);
   const ctx=document.getElementById("chartGastoCategoria")?.getContext("2d"); if(!ctx)return;
   if(_charts.gc)_charts.gc.destroy();
   if(chartCenter2==="ambos"){
@@ -3682,7 +3683,7 @@ function renderGastoCategoria(){
 function renderTopInsumos(){
   const movsArr=chartCenter2==="ambos"?[...(cs.GN.movements||[]),...(cs.Sarmiento.movements||[])]:(cs[chartCenter2]?.movements||[]);
   const movs=movsArr,totals={};
-  movs.filter(m=>m.type==="salida"&&!m.traslado).forEach(m=>{const s=supplies.find(x=>x.id===m.supplyId);if(!s)return;totals[m.supplyId]=(totals[m.supplyId]||0)+m.qty*(s.price||0);});
+  movs.filter(m=>m.type==="salida"&&!m.traslado&&!m.ajuste).forEach(m=>{const s=supplies.find(x=>x.id===m.supplyId);if(!s)return;totals[m.supplyId]=(totals[m.supplyId]||0)+m.qty*(s.price||0);});
   const sorted=Object.entries(totals).sort((a,b)=>b[1]-a[1]).slice(0,10);
   const labels=sorted.map(([id])=>{const s=supplies.find(x=>x.id===id);return s?(s.name.length>24?s.name.slice(0,21)+"…":s.name):id;});
   const data=sorted.map(([,v])=>v);
@@ -5401,6 +5402,17 @@ function _movPush(data,mov){
   if(data.movements){ if(!data.movements.some(function(m){return m.id===mov.id;})) data.movements.push(mov); }
   else { data._movSet=(data._movSet||[]).concat([mov]); }
 }
+// Movimiento "Ajuste" (V6.19): todo cambio de stock que no es compra, consumo
+// ni traslado (ajuste manual en la ficha, lote eliminado, faltante al entregar
+// un pedido). Es una entrada (delta > 0) o salida (delta < 0) con ajuste:true:
+// cuenta para el stock pero NO como compra, consumo ni gasto. null si delta = 0.
+function _ajusteMov(id,supplyId,supplyName,center,delta,note,extra){
+  delta=Number(delta)||0;
+  if(!delta) return null;
+  return Object.assign({id:id,supplyId:supplyId,supplyName:supplyName||"",type:delta>0?"entrada":"salida",qty:Math.abs(delta),
+    ajuste:true,date:_ymdLocal(),time:new Date().toTimeString().slice(0,5),note:note||"Ajuste de stock"},
+    currentUser&&currentUser.email?{user:currentUser.email}:{},extra||{});
+}
 function _movDrop(data,movId){
   if(data.movements){ data.movements=data.movements.filter(function(m){return m.id!==movId;}); }
   else { data._movDelete=(data._movDelete||[]).concat([movId]); }
@@ -5810,12 +5822,21 @@ function saveSupply(){
       if(!center||!cs[center]) return;
       const prevStock=cs[center].stock[id]||0;
       if(initStk!==prevStock){
+        // V6.19: el ajuste queda como MOVIMIENTO "Ajuste" (antes solo cambiaba
+        // el número y el informe contable no podía explicar la diferencia).
+        // La diferencia se calcula con el stock fresco de la transacción.
+        const ajId="aj_"+id+"_"+center+"_"+Date.now();
+        let ajAntes=prevStock;
         _txnCenter(center,function(data){
+          ajAntes=Number(data.stock[id])||0;
           data.stock[id]=initStk;
+          const ajMov=_ajusteMov(ajId,id,name,center,initStk-ajAntes,"Ajuste manual de stock (de "+ajAntes+" a "+initStk+")");
+          if(ajMov) _movPush(data,ajMov);
           return data;
         }).then(function(data){
           cs[center].stock=data.stock;
-          _auditLog('stock_adjust',`Ajuste manual de stock: "${name}" ${prevStock} → ${initStk} en ${center}`,{stock:prevStock},{stock:initStk});
+          if(data.movements) cs[center].movements=data.movements;
+          _auditLog('stock_adjust',`Ajuste manual de stock: "${name}" ${ajAntes} → ${initStk} en ${center}`,{stock:ajAntes},{stock:initStk,movId:ajId});
           updateCenterStats();
           if(currentTab==="inventario")renderCurrentTab();
         }).catch(function(e){
@@ -6838,8 +6859,8 @@ async function generateReport(){
         const movs=getMovs(center);
         const stk=cs[center]?.stock||{};
         const rows=repSupplies.map(s=>{
-          const ent=movs.filter(m=>m.supplyId===s.id&&m.type==="entrada").reduce((a,m)=>a+m.qty,0);
-          const sal=movs.filter(m=>m.supplyId===s.id&&m.type==="salida").reduce((a,m)=>a+m.qty,0);
+          const ent=movs.filter(m=>m.supplyId===s.id&&m.type==="entrada"&&!m.ajuste).reduce((a,m)=>a+m.qty,0);
+          const sal=movs.filter(m=>m.supplyId===s.id&&m.type==="salida"&&!m.ajuste).reduce((a,m)=>a+m.qty,0);
           // Con "Todos" se omiten los insumos sin movimiento; si se eligieron a
           // mano, se muestran igual (al menos con su stock actual).
           if(!ent&&!sal&&!repElegidos)return null;
@@ -6871,7 +6892,7 @@ async function generateReport(){
         const movs=getMovs(center);
         let totalGasto=0;
         const rows=repSupplies.map(s=>{
-          const sal=movs.filter(m=>m.supplyId===s.id&&m.type==="salida"&&!m.traslado).reduce((a,m)=>a+m.qty,0);
+          const sal=movs.filter(m=>m.supplyId===s.id&&m.type==="salida"&&!m.traslado&&!m.ajuste).reduce((a,m)=>a+m.qty,0);
           if(!sal)return null;
           const precio=s.price||0;const gasto=sal*precio;totalGasto+=gasto;
           return[s.name,s.code,sal+" "+s.unit,precio>0?"$"+fmt(precio):"—",precio>0?"$"+fmt(gasto):"—"];
@@ -7185,20 +7206,26 @@ function deleteEditLote(){
     function(){
       if(!_dataReady){ toast('⚠️ Esperá a que carguen los datos'); return; }
       closeEditLoteModal();
+      // V6.19: la baja de stock queda como movimiento "Ajuste" (salida).
+      const ajId="aj_lote_"+loteId+"_"+Date.now();
       _txnCenter(center,function(data){
         if(!data.lotes||!data.lotes[supplyId]) return data;
         var arr=data.lotes[supplyId];
         var idx=arr.findIndex(function(l){return l.id===loteId;});
         if(idx<0) return data;
-        var removedQty=arr[idx].qty;
+        var lote=arr[idx], antes=Number(data.stock[supplyId])||0;
         arr.splice(idx,1);
         if(!arr.length) delete data.lotes[supplyId];
-        data.stock[supplyId]=Math.max(0,(data.stock[supplyId]||0)-removedQty);
+        data.stock[supplyId]=Math.max(0,antes-lote.qty);
+        var ajMov=_ajusteMov(ajId,supplyId,supply?.name||supplyId,center,data.stock[supplyId]-antes,
+          "Lote eliminado"+(lote.numeroLote?" "+lote.numeroLote:"")+" (vence "+fmtDate(lote.fechaVenc)+")");
+        if(ajMov) _movPush(data,ajMov);
         return data;
       }).then(function(data){
         cs[center].lotes=data.lotes;
         cs[center].stock=data.stock;
-        _auditLog('lote_delete','Lote eliminado: '+(supply?.name||supplyId)+' ('+center+') · '+fmtDate(snapFechaVenc)+' · '+snapQty+'u',{id:loteId,fechaVenc:snapFechaVenc,qty:snapQty},null);
+        if(data.movements) cs[center].movements=data.movements;
+        _auditLog('lote_delete','Lote eliminado: '+(supply?.name||supplyId)+' ('+center+') · '+fmtDate(snapFechaVenc)+' · '+snapQty+'u',{id:loteId,fechaVenc:snapFechaVenc,qty:snapQty},{movId:ajId});
         if(currentTab==='vencimientos') renderVencimientos();
         if(_sdSupplyId===supplyId) openSupplyDetail(supplyId);
         renderInventario();
@@ -7703,7 +7730,9 @@ function markSolicitudEntregado(id, qtyMap, recibidoPor, firma){
       ...(currentUser?.email&&{user:currentUser.email})};
   });
   const centerRef=_db.collection(DB_COL).doc(_centerKey(center));
+  const faltantes=[]; // insumos entregados sin stock suficiente (ajuste por la diferencia)
   _db.runTransaction(function(txn){
+    faltantes.length=0; // la transacción puede reintentarse
     // Firestore exige TODAS las lecturas antes de cualquier escritura.
     return Promise.all([txn.get(solRef),txn.get(centerRef)]).then(function(snaps){
       if(!snaps[0].exists) throw Object.assign(new Error("pedido inexistente"),{code:"sol-gone"});
@@ -7714,7 +7743,17 @@ function markSolicitudEntregado(id, qtyMap, recibidoPor, firma){
       movItems.forEach(function(base){
         const mov=Object.assign({},base); // copia: la transacción puede reintentarse
         const supplyId=mov.supplyId, qty=mov.qty;
-        data.stock[supplyId]=Math.max(0,(data.stock[supplyId]||0)-qty);
+        // V6.19: si se entrega más de lo que figura en stock, la diferencia
+        // queda como "Ajuste" de entrada (antes el stock se cortaba en 0 en
+        // silencio y el informe contable no cerraba).
+        const enStock=Number(data.stock[supplyId])||0;
+        if(qty>enStock){
+          const aj=_ajusteMov(mov.id+"_aj",supplyId,mov.supplyName,center,qty-enStock,
+            "Ajuste: faltaba stock al entregar el pedido (había "+enStock+", se entregaron "+qty+")",{date:mov.date,time:mov.time});
+          _movPush(data,aj);
+          faltantes.push(mov.supplyName+" +"+(qty-enStock));
+        }
+        data.stock[supplyId]=Math.max(0,enStock-qty);
         if(data.lotes&&data.lotes[supplyId]){
           var rem=qty;
           var lotes=data.lotes[supplyId];
@@ -7743,7 +7782,8 @@ function markSolicitudEntregado(id, qtyMap, recibidoPor, firma){
     cs[center].lotes=data.lotes;
     const auditItems=(s.items||[]).filter(function(i){return i.id;}).map(function(i){return {id:i.id,name:i.name,qty:qtyMap?(qtyMap[i.id]??i.cantidad):i.cantidad};});
     _auditLog('solicitud_entregado',"Pedido entregado: "+(s.solicitante||'?')+" · "+(s.sector||'')+" · "+(s.fecha||''),null,{id,items:auditItems,center});
-    toast("✓ Pedido entregado · Stock actualizado"+(otroCentro?" en "+((BRAND_THEMES[center]&&BRAND_THEMES[center].nombre)||center):""));
+    toast("✓ Pedido entregado · Stock actualizado"+(otroCentro?" en "+((BRAND_THEMES[center]&&BRAND_THEMES[center].nombre)||center):"")
+      +(faltantes.length?" · Faltaba stock: se registró un ajuste ("+faltantes.join(", ")+")":""));
     closePdfViewer();
   }).catch(onError)
     .finally(function(){ _unlock(lockKey); });
@@ -7759,6 +7799,8 @@ function openEqModal(id){
   const items=(s.items||[]).filter(item=>item.id);
   // Botones usan parentElement.querySelector — sin getElementById. Tope alto (libre).
   const EQ_MAX=9999;
+  // Stock de la sucursal que entrega: para avisar si se entrega más de lo que figura (V6.19)
+  const eqStock=cs[_stockCenterFor(s.sector)]?.stock||null;
   body.innerHTML=`<div id="eq-form-wrap" style="padding:16px;overflow-y:auto;flex:1;background:#f2f2f7">
     <div style="background:#fff;border-radius:14px;padding:12px 16px;margin-bottom:12px;font-size:.8rem;color:#636366">
       ${escHtml((s.solicitante||'')+(s.sector?' · '+s.sector:'')+(s.equipo?' · '+s.equipo:''))}
@@ -7771,13 +7813,14 @@ function openEqModal(id){
         <div style="padding:12px 16px;display:flex;align-items:center;gap:10px${i<items.length-1?';border-bottom:1px solid #f0f0f0':''}">
           <div style="flex:1;min-width:0;font-size:.87rem;font-weight:600;color:#1c1c1e">
             ${escHtml(item.name||'')}
-            <div style="font-size:.73rem;color:#8e8e93;font-weight:400;margin-top:1px">Pedido: ${ped} und${inCat?'':' · <span style="color:#ff9500">no afecta stock</span>'}</div>
+            <div style="font-size:.73rem;color:#8e8e93;font-weight:400;margin-top:1px">Pedido: ${ped} und${inCat?(eqStock?' · En stock: '+fmt(Number(eqStock[item.id])||0):''):' · <span style="color:#ff9500">no afecta stock</span>'}</div>
+            <div data-falta style="display:none;font-size:.72rem;color:#c2410c;font-weight:600;margin-top:3px"></div>
           </div>
           <div style="display:flex;align-items:center;background:#f2f2f7;border-radius:12px;overflow:hidden">
             <button type="button" data-delta="-1" data-max="${EQ_MAX}"
               style="width:50px;height:50px;border:none;background:transparent;font-size:1.8rem;font-weight:200;color:#1c1c1e;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;line-height:1"
               onclick="_eqStep(this)">−</button>
-            <span data-qty="${ped}" data-max="${EQ_MAX}" data-id="${escAttr(item.id)}"
+            <span data-qty="${ped}" data-max="${EQ_MAX}" data-id="${escAttr(item.id)}"${inCat&&eqStock?` data-stock="${Number(eqStock[item.id])||0}"`:''}
               style="display:inline-block;width:44px;text-align:center;font-size:1.1rem;font-weight:700;color:#1c1c1e;pointer-events:none">${ped}</span>
             <button type="button" data-delta="+1" data-max="${EQ_MAX}"
               style="width:50px;height:50px;border:none;background:transparent;font-size:1.8rem;font-weight:200;color:#1c1c1e;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;line-height:1"
@@ -7794,6 +7837,20 @@ function openEqModal(id){
         onclick="confirmarEqModal()">✓ Confirmar entrega</button>
     </div>
   </div>`;
+  body.querySelectorAll('span[data-qty]').forEach(_eqFaltaUpdate);
+}
+// Aviso por insumo: entregar más de lo que figura en stock registra un
+// "Ajuste" por la diferencia (V6.19). Sin data-stock (sector sin depósito o
+// insumo fuera del catálogo) no hay aviso.
+function _eqFaltaUpdate(span){
+  const row=span.parentElement&&span.parentElement.parentElement;
+  const box=row&&row.querySelector('[data-falta]'); if(!box) return;
+  if(span.dataset.stock===undefined){ box.style.display='none'; return; }
+  const q=parseInt(span.dataset.qty)||0, st=parseInt(span.dataset.stock)||0;
+  if(q>st){
+    box.textContent='⚠️ En stock figuran '+st+': se va a registrar un ajuste de +'+(q-st)+' por la diferencia. Lo correcto es cargar antes la entrada que falta.';
+    box.style.display='block';
+  } else box.style.display='none';
 }
 function _eqStep(btn){
   // Navega al span de cantidad que es el hermano del botón
@@ -7806,6 +7863,7 @@ function _eqStep(btn){
   v=Math.max(0,Math.min(max,v+delta));
   span.dataset.qty=v;
   span.textContent=v;
+  _eqFaltaUpdate(span);
   // feedback visual
   span.style.color='#0071e3';
   setTimeout(()=>{span.style.color='#1c1c1e';},200);
@@ -9155,23 +9213,56 @@ function _pracMovList(){
   return all.sort(function(a,b){ return (b.date+(b.time||'')).localeCompare(a.date+(a.time||'')); });
 }
 
+// Stock al INICIO y al CIERRE del mes `ym` (V6.19), por insumo y sucursal:
+// se parte del stock de hoy y se deshacen los movimientos posteriores (todos:
+// compras, consumos, traslados y ajustes). Así por cada insumo siempre cierra
+// inicial + entradas − salidas ± traslados ± ajustes = final. Si un cambio de
+// stock no dejó movimiento (antes de V6.19: ajustes manuales, lotes borrados,
+// pedidos entregados sin stock), el inicial puede dar negativo: es la señal
+// de que falta registrar algo (ver "Registrar ajustes" en Estado del sistema).
+// Devuelve Map id → {ini:{centro:n}, fin:{centro:n}}.
+function _pracStockPeriodo(ym,centers){
+  const out=new Map();
+  const get=function(id){
+    let r=out.get(id);
+    if(!r){ r={ini:{},fin:{}}; centers.forEach(function(c){ r.ini[c]=0; r.fin[c]=0; }); out.set(id,r); }
+    return r;
+  };
+  centers.forEach(function(c){
+    const stk=(cs[c]&&cs[c].stock)||{};
+    Object.keys(stk).forEach(function(id){ const r=get(id); r.fin[c]=r.ini[c]=Number(stk[id])||0; });
+    ((cs[c]&&cs[c].movements)||[]).forEach(function(m){
+      const mes=String(m.date||'').slice(0,7);
+      if(!mes||!m.supplyId||mes<ym) return;
+      const q=Number(m.qty)||0, net=m.type==='entrada'?q:-q, r=get(m.supplyId);
+      r.ini[c]-=net;              // todo lo del mes y lo posterior
+      if(mes>ym) r.fin[c]-=net;   // solo lo posterior al mes
+    });
+  });
+  return out;
+}
 // Lista para tildar (V6.18): INSUMOS, no movimientos. Todos los activos (con
 // 0 si en el período no se movieron) + los archivados que sí tuvieron
-// movimientos en el período (para no perder nada contable). Cada fila trae el
-// stock ACTUAL (hoy) de cada sucursal elegida. Orden: categoría y nombre.
+// movimientos en el período (para no perder nada contable). V6.19: cada fila
+// trae el stock al inicio y al cierre del mes de cada sucursal elegida, y los
+// ajustes aparte (no son compra ni consumo). Orden: categoría y nombre.
 function _pracSupList(){
   const movs=_pracMovList();
   const centers=_pracMovCenter==='Todas'?CENTERS:[_pracMovCenter];
+  const stockPer=_pracStockPeriodo(_pracMovMes,centers);
   const agg=new Map();
   movs.forEach(function(m){
-    let a=agg.get(m.supplyId); if(!a){ a={ent:0,sal:0,tras:0,name:m.supplyName||''}; agg.set(m.supplyId,a); }
+    let a=agg.get(m.supplyId); if(!a){ a={ent:0,sal:0,tras:0,aj:0,name:m.supplyName||''}; agg.set(m.supplyId,a); }
     const q=Number(m.qty)||0;
-    if(m.traslado) a.tras+=q; else if(m.type==='entrada') a.ent+=q; else a.sal+=q;
+    if(m.traslado) a.tras+=q;
+    else if(m.ajuste) a.aj+=m.type==='entrada'?q:-q;
+    else if(m.type==='entrada') a.ent+=q; else a.sal+=q;
   });
   const row=function(id,name,cat,unit,precio){
-    const a=agg.get(id)||{ent:0,sal:0,tras:0};
-    const stock={}; centers.forEach(function(c){ stock[c]=Number(((cs[c]&&cs[c].stock)||{})[id])||0; });
-    return {id:id,name:name,cat:cat,unit:unit,precio:precio,stock:stock,ent:a.ent,sal:a.sal,tras:a.tras};
+    const a=agg.get(id)||{ent:0,sal:0,tras:0,aj:0};
+    const sp=stockPer.get(id), ini={}, fin={};
+    centers.forEach(function(c){ ini[c]=sp?sp.ini[c]:0; fin[c]=sp?sp.fin[c]:0; });
+    return {id:id,name:name,cat:cat,unit:unit,precio:precio,ini:ini,fin:fin,ent:a.ent,sal:a.sal,tras:a.tras,aj:a.aj};
   };
   const out=[], seen=new Set();
   supplies.forEach(function(s){
@@ -9216,7 +9307,7 @@ function renderPracMovs(el){
       style="width:100%;box-sizing:border-box;padding:10px 14px;border-radius:12px;border:1.5px solid #d1d5db;font-size:16px;background:#fff">
   </div>`;
   el.innerHTML=filtersHtml+`<div id="pracSupTotals"></div>
-    <div style="font-size:.72rem;color:var(--text3);margin:-4px 2px 8px">Tildá los insumos que van al informe. El buscador solo filtra la lista: se exporta todo lo tildado. "Marcar/Desmarcar todos" se aplica a lo que muestra la lista.</div>
+    <div style="font-size:.72rem;color:var(--text3);margin:-4px 2px 8px">Tildá los insumos que van al informe. El buscador solo filtra la lista: se exporta todo lo tildado. "Marcar/Desmarcar todos" se aplica a lo que muestra la lista. Stock inicio→cierre: unidades al empezar y al terminar el mes elegido.</div>
     <div class="prac-card" style="margin-top:0"><div class="prac-card-body" style="padding:0" id="pracSupList"></div></div>`;
   _pracSupRenderList();
 }
@@ -9230,18 +9321,22 @@ function _pracSupRenderList(){
   if(!vis.length){ listEl.innerHTML=`<div style="padding:24px;text-align:center;color:var(--text3)">Ningún insumo coincide con "${escHtml(_pracSupQuery)}".</div>`; _pracSupRenderTotals(all); return; }
   listEl.innerHTML=vis.map(function(r){
     const checked=!_pracSupExcluded.has(r.id);
-    const tot=Object.values(r.stock).reduce(function(a,b){return a+b;},0);
-    const stockHtml=multi
-      ? Object.keys(r.stock).map(function(c){ return `<span style="color:#8e8e93">${sucCorto(c)}</span> <b>${fmt(r.stock[c])}</b>`; }).join(' · ')+` · <span style="color:#8e8e93">Total</span> <b>${fmt(tot)}</b>`
-      : `<span style="color:#8e8e93">Stock actual</span> <b>${fmt(tot)}</b>`;
-    const movHtml=(r.ent||r.sal||r.tras)
-      ? `<span style="color:#34c759;font-weight:700">+${fmt(r.ent)}</span> <span style="color:#ff3b30;font-weight:700">−${fmt(r.sal)}</span>${r.tras?` <span style="color:#8e8e93">· 🔀 ${fmt(r.tras)}</span>`:''}`
+    const sum=function(o){ return Object.values(o).reduce(function(a,b){return a+b;},0); };
+    const par=function(c){ return `<b>${fmt(r.ini[c])}</b>→<b>${fmt(r.fin[c])}</b>`; };
+    const stockHtml=`<span style="color:#8e8e93">Stock inicio→cierre</span> `+(multi
+      ? Object.keys(r.ini).map(function(c){ return `<span style="color:#8e8e93">${sucCorto(c)}</span> ${par(c)}`; }).join(' · ')+` · <span style="color:#8e8e93">Total</span> <b>${fmt(sum(r.ini))}</b>→<b>${fmt(sum(r.fin))}</b>`
+      : `<b>${fmt(sum(r.ini))}</b>→<b>${fmt(sum(r.fin))}</b>`);
+    const noCierra=Object.values(r.ini).concat(Object.values(r.fin)).some(function(v){return v<0;});
+    const ajHtml=r.aj?` <span style="color:#b45309;font-weight:700" title="Ajustes de stock (no son compra ni consumo)">· ⚖️ ${r.aj>0?'+':'−'}${fmt(Math.abs(r.aj))}</span>`:'';
+    const movHtml=(r.ent||r.sal||r.tras||r.aj)
+      ? `<span style="color:#34c759;font-weight:700">+${fmt(r.ent)}</span> <span style="color:#ff3b30;font-weight:700">−${fmt(r.sal)}</span>${r.tras?` <span style="color:#8e8e93">· 🔀 ${fmt(r.tras)}</span>`:''}${ajHtml}`
       : `<span style="color:#c7c7cc">sin movimientos</span>`;
     return `<label style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid rgba(0,0,0,.06);cursor:pointer">
       <input type="checkbox" ${checked?'checked':''} data-id="${escAttr(r.id)}" onchange="_pracSupToggle(this.dataset.id,this.checked)" style="width:18px;height:18px;flex-shrink:0">
       <div style="flex:1;min-width:0">
         <div style="font-size:.85rem;font-weight:700;color:#1c1c1e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.name)}</div>
         <div style="font-size:.7rem;color:#8e8e93">${escHtml(r.cat)} · ${escHtml(r.unit)} · ${stockHtml}</div>
+        ${noCierra?`<div style="font-size:.7rem;color:#c2410c;font-weight:600">⚠️ El stock da negativo: hubo cambios de stock sin movimiento registrado</div>`:''}
       </div>
       <span style="flex-shrink:0;font-size:.82rem;text-align:right">${movHtml}</span>
     </label>`;
@@ -9281,19 +9376,20 @@ function _pracMovToggleAll(checkAll){
 function _pracMovExportData(){
   const rows=_pracMovList().filter(function(m){ return !_pracSupExcluded.has(m.supplyId); })
     .sort(function(a,b){ return (a.date+(a.time||'')).localeCompare(b.date+(b.time||'')); });
-  let ent=0,sal=0,monto=0;
+  let ent=0,sal=0,aj=0,monto=0;
   const items=rows.map(function(m){
     const s=supplies.find(function(x){return x.id===m.supplyId;});
     const precio=s?.price||0;
-    const esGasto=m.type==='salida'&&!m.traslado;
+    const esGasto=m.type==='salida'&&!m.traslado&&!m.ajuste;
     const rowMonto=esGasto?m.qty*precio:0;
-    if(m.type==='entrada') ent+=m.qty; else sal+=m.qty;
+    if(m.ajuste) aj+=m.type==='entrada'?m.qty:-m.qty;
+    else if(m.type==='entrada') ent+=m.qty; else sal+=m.qty;
     if(esGasto) monto+=rowMonto;
     return {m:m, unit:s?.unit||'UND', precio:precio, esGasto:esGasto, rowMonto:rowMonto, cat:s?.category||'Sin categoría'};
   });
   return {
-    items:items, ent:ent, sal:sal, monto:monto,
-    // Insumos tildados (aunque no tengan movimientos) con su stock actual: base del resumen por insumo
+    items:items, ent:ent, sal:sal, aj:aj, monto:monto,
+    // Insumos tildados (aunque no tengan movimientos) con su stock inicial y final: base del resumen por insumo
     supRows:_pracSupList().filter(function(r){ return !_pracSupExcluded.has(r.id); }),
     centers:_pracMovCenter==='Todas'?CENTERS.slice():[_pracMovCenter],
     mesLabel:_monthLabel(_pracMovMes),
@@ -9316,7 +9412,7 @@ async function exportContableMovsExcel(){
       const m=it.m;
       aoa.push([
         m.date||'', m.time||'', m._center||'',
-        m.type==='entrada'?'Entrada':'Salida',
+        m.ajuste?(m.type==='entrada'?'Ajuste (+)':'Ajuste (−)'):(m.type==='entrada'?'Entrada':'Salida'),
         m.supplyName||'', m.qty||0, it.unit,
         it.precio>0?it.precio:'', it.esGasto?it.rowMonto:'',
         m.traslado?'Sí':'No',
@@ -9326,6 +9422,7 @@ async function exportContableMovsExcel(){
     aoa.push([]);
     aoa.push(["","","","Entradas (unidades)",d.ent]);
     aoa.push(["","","","Salidas (unidades)",d.sal]);
+    if(d.aj) aoa.push(["","","","Ajustes de stock (neto)",d.aj]);
     aoa.push(["","","","Monto total (gasto real)",d.monto]);
 
     const ws=XLSX.utils.aoa_to_sheet(aoa);
@@ -9334,19 +9431,22 @@ async function exportContableMovsExcel(){
     XLSX.utils.book_append_sheet(wb,ws,"Entradas y Salidas");
     // Segunda hoja: resumen por insumo (mismo cálculo que el PDF, sin totales
     // generales: cada insumo por separado). La primera hoja no cambia.
-    // Stock actual: una columna por sucursal y, con las dos, además el total (V6.18)
+    // Stock inicial y final del mes (V6.19): una columna por sucursal y, con
+    // las dos, además el total. inicial + entradas − salidas + traslados
+    // recibidos − enviados + ajustes = final, por cada insumo.
     const multi=d.centers.length>1;
-    const stockHead=d.centers.map(function(c){ return multi?"Stock actual "+(c==="GN"?"GN":"Pedernera-Sarmiento"):"Stock actual"; }).concat(multi?["Stock actual total"]:[]);
+    const stHead=function(t){ return d.centers.map(function(c){ return multi?t+" "+(c==="GN"?"GN":"Pedernera-Sarmiento"):t; }).concat(multi?[t+" total"]:[]); };
+    const stVals=function(o){ const v=d.centers.map(function(c){ return (o||{})[c]||0; }); return multi?v.concat([v.reduce(function(a,b){return a+b;},0)]):v; };
+    const iniHead=stHead("Stock inicial"), finHead=stHead("Stock final");
     const res=[["Resumen por insumo — CIMA"],[d.mesLabel+" · "+d.centerLabel],[],
-      ["Insumo","Categoría","Unidad","Entradas","Salidas","Traslados recibidos","Traslados enviados"].concat(stockHead,["Precio unitario","Gasto real"])];
+      ["Insumo","Categoría","Unidad"].concat(iniHead,["Entradas","Salidas","Traslados recibidos","Traslados enviados","Ajustes"],finHead,["Precio unitario","Gasto real"])];
     _movsResumenPorInsumo(d.items,d.supRows).forEach(function(r){
-      const st=d.centers.map(function(c){ return (r.stock||{})[c]||0; });
-      res.push([r.name,r.cat,r.unit,r.ent,r.sal,r.trasIn,r.trasOut].concat(st,multi?[st.reduce(function(a,b){return a+b;},0)]:[],[r.precio>0?r.precio:'',r.gasto]));
+      res.push([r.name,r.cat,r.unit].concat(stVals(r.ini),[r.ent,r.sal,r.trasIn,r.trasOut,r.aj],stVals(r.fin),[r.precio>0?r.precio:'',r.gasto]));
     });
     res.push([]);
-    res.push(["Stock actual: unidades en stock al momento de exportar. Traslados: entre sucursales (no son compras ni consumo). Gasto real: salidas sin traslados × precio actual del insumo."]);
+    res.push(["Stock inicial y final: unidades al empezar y al terminar el mes. Traslados: entre sucursales (no son compras ni consumo). Ajustes: correcciones de stock (ajuste manual, lote eliminado, faltante al entregar un pedido), no son compras ni consumo. Gasto real: salidas sin traslados ni ajustes × precio actual del insumo."]);
     const ws2=XLSX.utils.aoa_to_sheet(res);
-    ws2['!cols']=[{wch:34},{wch:18},{wch:8},{wch:10},{wch:10},{wch:12},{wch:12}].concat(stockHead.map(function(){return {wch:14};}),[{wch:14},{wch:14}]);
+    ws2['!cols']=[{wch:34},{wch:18},{wch:8}].concat(iniHead.map(function(){return {wch:14};}),[{wch:10},{wch:10},{wch:12},{wch:12},{wch:10}],finHead.map(function(){return {wch:14};}),[{wch:14},{wch:14}]);
     XLSX.utils.book_append_sheet(wb,ws2,"Resumen por insumo");
     _downloadXlsxWorkbook(wb,d.fileBase+".xlsx");
     toast("✓ Excel de entradas y salidas exportado");
@@ -9364,15 +9464,23 @@ const AUDIT_COL   = "cima_audit";
 let _lastSnapshotDate = null;
 
 // ── Audit log (fire-and-forget, falla silenciosamente) ──────────────────────
+// V6.19: nunca puede cortar al que la llama. Antes, un campo `undefined` (ej.
+// editar un insumo sin stock mínimo cargado: before.minStock) hacía que .add()
+// lanzara el error EN EL ACTO: el insumo ya estaba guardado pero la app decía
+// "No se guardó" y el ajuste de stock que venía después no se aplicaba.
+// Ahora se quitan los undefined (JSON) y cualquier error queda solo en consola.
 function _auditLog(action, description, before, after){
   if(!_db||!currentUser) return;
-  _db.collection(AUDIT_COL).add({
-    action, description,
-    user: currentUser.email||'?',
-    ts: new Date().toISOString(),
-    ...(before!=null&&{before}),
-    ...(after!=null&&{after})
-  }).catch(e=>console.warn('[Audit]',e));
+  try{
+    const clean=v=>JSON.parse(JSON.stringify(v));
+    _db.collection(AUDIT_COL).add({
+      action, description,
+      user: currentUser.email||'?',
+      ts: new Date().toISOString(),
+      ...(before!=null&&{before:clean(before)}),
+      ...(after!=null&&{after:clean(after)})
+    }).catch(e=>console.warn('[Audit]',e));
+  }catch(e){ console.warn('[Audit]',e); }
 }
 
 // ── Auto-snapshot diario ─────────────────────────────────────────────────────

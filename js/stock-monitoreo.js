@@ -220,7 +220,125 @@ async function openSystemStatus(){
       ${sus.slice(0,40).map(m=>`<div class="sys-row"><span class="k">${escHtml(m.supplyName||"")} <span style="color:var(--text3);font-weight:500">· ${escHtml(m._center==="GN"?"GN":"Pedernera-Sarmiento")} · ${m.type==="entrada"?"Entrada":"Salida"} ${m.qty||0}</span></span><span class="v">figura ${fmtDate(m.date)} ${escHtml(m.time||"")}</span></div>`).join("")}
       ${sus.length>40?`<div class="sys-note">…y ${sus.length-40} más.</div>`:""}</div>`;
   }
+  // ── 7. Ajustes de stock que no quedaron como movimiento (antes de V6.19) ──
+  try{
+    const r=await _ajPendLoad();
+    _ajPend=r.pend;
+    if(r.pend.length||r.sinInsumo.length){
+      const lbl=m=>`${escHtml(m.supplyName)} <span style="color:var(--text3);font-weight:500">· ${escHtml(m._center==="GN"?"GN":"Pedernera-Sarmiento")} · ${escHtml(m._origen)}</span>`;
+      html+=`<div class="sys-sec"><div class="rep-section-label">Ajustes de stock sin movimiento <span class="sys-pill ${r.pend.length?"sys-warn":"sys-ok"}">${r.pend.length} para registrar</span></div>
+        <div class="sys-note">Hasta la V6.18, cambiar el stock en la ficha del insumo o borrar un lote cambiaba el número sin dejar un movimiento, y el informe contable no podía explicar la diferencia. Estos cambios están en la auditoría: al registrarlos quedan como movimientos <b>"Ajuste"</b> con su fecha original. <b>El stock no cambia</b> (ya los tiene incluidos); antes se hace un respaldo completo. Se puede repetir sin duplicar nada.</div>
+        ${r.pend.slice(0,60).map(m=>`<div class="sys-row"><span class="k">${lbl(m)}</span><span class="v">${fmtDate(m.date)} · ${m.type==="entrada"?"+":"−"}${m.qty}</span></div>`).join("")}
+        ${r.pend.length>60?`<div class="sys-note">…y ${r.pend.length-60} más.</div>`:""}
+        ${r.sinInsumo.length?`<div class="sys-note" style="color:#c2410c">⚠️ ${r.sinInsumo.length} ajuste(s) de insumos que ya no se encuentran por nombre (no se pueden registrar): ${escHtml(r.sinInsumo.slice(0,10).map(x=>x.name+" "+fmtDate(x.date)).join(" · "))}${r.sinInsumo.length>10?"…":""}</div>`:""}
+        ${r.pend.length?`<button class="btn btn-primary" id="sysAjBtn" style="margin-top:8px" onclick="_registrarAjustesPendientes()">Registrar ${r.pend.length} ajuste${r.pend.length!==1?"s":""} como movimientos</button>`:""}
+      </div>`;
+    } else if(r.total){
+      html+=`<div class="sys-sec"><div class="rep-section-label">Ajustes de stock sin movimiento <span class="sys-pill sys-ok">todos registrados</span></div>
+        <div class="sys-note">Los ${r.total} ajustes de la auditoría ya figuran como movimientos "Ajuste".</div></div>`;
+    }
+  }catch(e){ html+=`<div class="sys-sec"><div class="rep-section-label">Ajustes de stock sin movimiento</div><div class="sys-note">No se pudo leer la auditoría: ${escHtml(e.message||String(e))}</div></div>`; }
   body.innerHTML=html;
+}
+// ─── Ajustes viejos de la auditoría → movimientos "Ajuste" (V6.19) ───────
+// Hasta la V6.18, el ajuste manual de stock (ficha del insumo) y el borrado
+// de un lote cambiaban el stock sin movimiento; solo quedaba una línea en
+// cima_audit. Desde la V6.19 esos cambios generan un movimiento y su línea de
+// auditoría lleva after.movId (no se vuelve a registrar). La auditoría guarda
+// el NOMBRE del insumo (no su id): se busca por nombre, siguiendo los cambios
+// de nombre posteriores (supply_edit). Sin coincidencia única → no se registra.
+let _ajPend=[];
+function _ajNorm(t){ return String(t||"").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," "); }
+// entries: [{id, action, description, before, after, ts, user}]
+// supplies: catálogo; existentes: Set de ids de movimientos ya guardados.
+// Devuelve {pend:[mov], sinInsumo:[{name,date}], total}
+function _ajPendientes(entries,supplies,existentes){
+  const ord=entries.slice().sort((a,b)=>String(a.ts).localeCompare(String(b.ts)));
+  const renames=ord.filter(e=>e.action==="supply_edit"&&e.before&&e.after&&e.before.name&&e.after.name&&_ajNorm(e.before.name)!==_ajNorm(e.after.name));
+  const resolver=function(name,ts){
+    let cur=name;
+    renames.forEach(rn=>{ if(String(rn.ts)>String(ts)&&_ajNorm(rn.before.name)===_ajNorm(cur)) cur=rn.after.name; });
+    const byId=supplies.find(s=>s.id===name);
+    if(byId) return byId;
+    let c=supplies.filter(s=>_ajNorm(s.name)===_ajNorm(cur));
+    if(c.length>1) c=c.filter(s=>s.active!==false);
+    return c.length===1?c[0]:null;
+  };
+  const pend=[], sinInsumo=[]; let total=0;
+  ord.forEach(e=>{
+    if(e.action!=="stock_adjust"&&e.action!=="lote_delete") return;
+    if(e.after&&e.after.movId) return; // V6.19+: ya tiene su movimiento
+    const desc=String(e.description||"");
+    let name, center, delta, nota;
+    if(e.action==="stock_adjust"){
+      const m=desc.match(/^Ajuste manual de stock: "(.*)" (-?[\d.]+) → (-?[\d.]+) en (\S+)$/);
+      if(!m) return;
+      name=m[1]; center=m[4];
+      const antes=Number(e.before&&e.before.stock!=null?e.before.stock:m[2]), despues=Number(e.after&&e.after.stock!=null?e.after.stock:m[3]);
+      delta=despues-antes;
+      nota="Ajuste manual de stock (de "+antes+" a "+despues+")";
+    } else {
+      const m=desc.match(/^Lote eliminado: (.*) \((GN|Sarmiento)\) · (.*)$/);
+      if(!m) return;
+      name=m[1]; center=m[2];
+      delta=-(Number(e.before&&e.before.qty)||0);
+      nota="Lote eliminado (vence "+String(m[3]).split(" · ")[0]+")";
+    }
+    if(!delta||!isFinite(delta)||(center!=="GN"&&center!=="Sarmiento")) return;
+    total++;
+    const d=new Date(e.ts);
+    const date=_ymdLocal(d), time=String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
+    const sup=resolver(name,e.ts);
+    if(!sup){ sinInsumo.push({name,date,center}); return; }
+    const id="aj_aud_"+e.id;
+    if(existentes.has(id)) return;
+    pend.push(Object.assign({id,supplyId:sup.id,supplyName:sup.name,type:delta>0?"entrada":"salida",qty:Math.abs(delta),
+      ajuste:true,date,time,note:nota+" · registrado desde la auditoría",desdeAuditoria:e.id,_center:center,
+      _origen:e.action==="stock_adjust"?"ajuste manual":"lote eliminado"},e.user&&e.user!=="?"?{user:e.user}:{}));
+  });
+  return {pend,sinInsumo,total};
+}
+async function _ajPendLoad(){
+  const q=await _db.collection(AUDIT_COL).where("action","in",["stock_adjust","lote_delete","supply_edit"]).get();
+  const entries=q.docs.map(d=>Object.assign({id:d.id},d.data()));
+  const existentes=new Set();
+  CENTERS.forEach(c=>(cs[c]?.movements||[]).forEach(m=>existentes.add(m.id)));
+  return _ajPendientes(entries,supplies,existentes);
+}
+// Registra los ajustes pendientes: respaldo completo del servidor (si falla,
+// no se hace nada) → por sucursal, transacciones que SOLO agregan movimientos
+// (el stock se reescribe tal cual lo leyó la transacción). IDs deterministas
+// (aj_aud_<id de auditoría>): repetirlo no duplica.
+async function _registrarAjustesPendientes(){
+  if(!isAdmin) return;
+  const lista=_ajPend.slice();
+  if(!lista.length) return;
+  openConfirm("Registrar ajustes de stock","Se van a registrar "+lista.length+" ajuste(s) como movimientos, con su fecha original. El stock NO cambia. Antes se hace un respaldo completo del servidor. ¿Confirmar?",async function(){
+    const btn=document.getElementById("sysAjBtn");
+    const busy=t=>{ if(btn){ btn.disabled=true; btn.textContent=t; } };
+    try{
+      busy("1/2 · Respaldo completo…");
+      await _functions.httpsCallable("backupAhora",{timeout:540000})({});
+      busy("2/2 · Registrando…");
+      let n=0;
+      for(const c of CENTERS){
+        const movs=lista.filter(m=>m._center===c).map(m=>{ const x=Object.assign({},m); delete x._center; delete x._origen; return x; });
+        for(let i=0;i<movs.length;i+=400){
+          const chunk=movs.slice(i,i+400);
+          const data=await _txnCenter(c,function(d){ chunk.forEach(m=>_movPush(d,Object.assign({},m))); return d; });
+          if(data.movements) cs[c].movements=data.movements;
+          n+=chunk.length;
+        }
+      }
+      _auditLog("ajustes_registrados","Ajustes de stock de la auditoría registrados como movimientos: "+n,null,{cantidad:n});
+      toast("✓ "+n+" ajuste(s) registrados como movimientos. El stock no cambió.");
+    }catch(e){
+      console.warn("[ajustes auditoría]",e);
+      _logClientError("ajustes",e);
+      toast("⚠️ Los ajustes NO se registraron: "+((e&&e.message)||e));
+    }
+    openSystemStatus();
+  });
 }
 // Umbrales de "carga liviana" (dic-2026: ~1.000 movimientos y 117 firmas,
 // muy por debajo). Si se pasa el amarillo, conviene que la app deje de bajar

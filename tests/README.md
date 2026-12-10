@@ -27,6 +27,7 @@ node e2e-monitoreo.js        # registro de errores, dispositivos y panel Estado 
 BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup.js          # respaldo del servidor
 BUCKET=medtrack-cima-3e9c1.appspot.com node test-backup-volumen.js  # respaldo con volumen realista
 node test-restore.js         # respaldo → base vacía → restauración idéntica
+node e2e-ajustes.js          # Entradas y Salidas con stock inicial/final, registrar ajustes viejos de la auditoría, ajuste manual y faltante al entregar
 node e2e-backup-panel.js     # botón "Hacer respaldo ahora"
 node e2e-reglas.js           # firestore.rules: lo legítimo pasa, lo que pierde datos se bloquea (solo emulador de Firestore)
 node e2e-librerias.js        # librerías de CDN con integridad (SRI), xlsx/pdf.js reales y service worker (no necesita emuladores)
