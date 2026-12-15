@@ -406,6 +406,8 @@
       transition: background 0.15s, transform 0.1s; flex-shrink: 0;
     }
     .qty-btn:active { transform: scale(0.88); }
+    .eq-qty::-webkit-inner-spin-button,.eq-qty::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+    .eq-qty:focus { outline:none; background:rgba(0,113,227,.10) !important; }
     .qty-btn.minus { background: rgba(255,59,48,.10); color: var(--red); border: 1px solid rgba(255,59,48,.20); }
     .qty-btn.plus  { background: rgba(52,199,89,.12);  color: #1a8f3c; border: 1px solid rgba(52,199,89,.24); }
 
@@ -2659,11 +2661,11 @@
   <button style="background:transparent;border:none;color:rgba(255,255,255,0.55);cursor:pointer;font-size:16px;padding:0 0 0 4px;line-height:1" onclick="dismissUpdateBanner()">×</button>
 </div>
 
-<script src="js/stock-monitoreo.js?v=6.19"></script>
-<script src="js/stock-pdf.js?v=6.19"></script>
+<script src="js/stock-monitoreo.js?v=6.20"></script>
+<script src="js/stock-pdf.js?v=6.20"></script>
 <script>
 // ─── Version & Auto-Update ────────────────────────────────────────────────────
-const APP_VERSION = "6.19";
+const APP_VERSION = "6.20";
 
 (function initVersion(){
   const el = document.getElementById("versionBadge");
@@ -7820,8 +7822,10 @@ function openEqModal(id){
             <button type="button" data-delta="-1" data-max="${EQ_MAX}"
               style="width:50px;height:50px;border:none;background:transparent;font-size:1.8rem;font-weight:200;color:#1c1c1e;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;line-height:1"
               onclick="_eqStep(this)">−</button>
-            <span data-qty="${ped}" data-max="${EQ_MAX}" data-id="${escAttr(item.id)}"${inCat&&eqStock?` data-stock="${Number(eqStock[item.id])||0}"`:''}
-              style="display:inline-block;width:44px;text-align:center;font-size:1.1rem;font-weight:700;color:#1c1c1e;pointer-events:none">${ped}</span>
+            <input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="${EQ_MAX}" value="${ped}" aria-label="Cantidad a entregar de ${escAttr(item.name||'')}"
+              data-qty="${ped}" data-max="${EQ_MAX}" data-id="${escAttr(item.id)}"${inCat&&eqStock?` data-stock="${Number(eqStock[item.id])||0}"`:''}
+              onfocus="this.select()" oninput="_eqInput(this)" onblur="_eqInput(this,true)" onkeydown="if(event.key==='Enter')this.blur()"
+              class="eq-qty" style="width:56px;height:40px;box-sizing:border-box;padding:0;border:none;border-radius:8px;background:transparent;text-align:center;font-size:16px;font-weight:700;color:#1c1c1e;-moz-appearance:textfield;appearance:textfield">
             <button type="button" data-delta="+1" data-max="${EQ_MAX}"
               style="width:50px;height:50px;border:none;background:transparent;font-size:1.8rem;font-weight:200;color:#1c1c1e;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;line-height:1"
               onclick="_eqStep(this)">+</button>
@@ -7837,7 +7841,7 @@ function openEqModal(id){
         onclick="confirmarEqModal()">✓ Confirmar entrega</button>
     </div>
   </div>`;
-  body.querySelectorAll('span[data-qty]').forEach(_eqFaltaUpdate);
+  body.querySelectorAll('[data-qty]').forEach(_eqFaltaUpdate);
 }
 // Aviso por insumo: entregar más de lo que figura en stock registra un
 // "Ajuste" por la diferencia (V6.19). Sin data-stock (sector sin depósito o
@@ -7852,21 +7856,32 @@ function _eqFaltaUpdate(span){
     box.style.display='block';
   } else box.style.display='none';
 }
+// Cantidad escrita a mano (antes solo se podía con + y −): solo dígitos,
+// entre 0 y el máximo. Mientras se escribe se acepta el campo vacío; al salir
+// del campo (o con Enter) queda el número limpio (vacío → 0).
+function _eqInput(el,final){
+  const max=parseInt(el.dataset.max)||9999;
+  const raw=String(el.value||'').replace(/[^0-9]/g,'');
+  const v=raw===''?0:Math.min(max,parseInt(raw,10));
+  el.dataset.qty=v;
+  if(final||(raw!==''&&String(v)!==String(el.value))) el.value=v; // limpia ceros a la izquierda y lo que pase del máximo
+  _eqFaltaUpdate(el);
+}
 function _eqStep(btn){
-  // Navega al span de cantidad que es el hermano del botón
+  // Navega al campo de cantidad que es el hermano del botón
   const parent=btn.parentElement;
-  const span=parent.querySelector('span[data-qty]');
-  if(!span) return;
+  const el=parent.querySelector('[data-qty]');
+  if(!el) return;
   const delta=parseInt(btn.dataset.delta)||0;
   const max=parseInt(btn.dataset.max)||0;
-  let v=parseInt(span.dataset.qty)||0;
+  let v=parseInt(el.dataset.qty)||0;
   v=Math.max(0,Math.min(max,v+delta));
-  span.dataset.qty=v;
-  span.textContent=v;
-  _eqFaltaUpdate(span);
+  el.dataset.qty=v;
+  el.value=v;
+  _eqFaltaUpdate(el);
   // feedback visual
-  span.style.color='#0071e3';
-  setTimeout(()=>{span.style.color='#1c1c1e';},200);
+  el.style.color='#0071e3';
+  setTimeout(()=>{el.style.color='#1c1c1e';},200);
 }
 function closeEqModal(){
   const id=_eqSolId; _eqSolId=null;
@@ -7877,8 +7892,9 @@ function confirmarEqModal(){
   if(!_eqSolId) return;
   const id=_eqSolId;
   const qtyMap={};
-  document.querySelectorAll('#eq-form-wrap span[data-id]').forEach(span=>{
-    qtyMap[span.dataset.id]=parseInt(span.dataset.qty)||0;
+  document.querySelectorAll('#eq-form-wrap [data-id][data-qty]').forEach(el=>{
+    _eqInput(el,true); // lo escrito a mano aunque el campo no haya perdido el foco
+    qtyMap[el.dataset.id]=parseInt(el.dataset.qty)||0;
   });
   _eqQtyMap=qtyMap;
   openFirmaStep(id);
