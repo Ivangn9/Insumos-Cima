@@ -102,6 +102,31 @@ async function until(fn,ms=15000){const t0=Date.now();while(Date.now()-t0<ms){tr
   const aviso2=await p.evaluate(()=>{ const b=document.querySelector('#eq-form-wrap button[data-delta="-1"]'); b.click(); b.click();
     return document.querySelector('#eq-form-wrap [data-falta]').style.display; });
   ok(aviso2==='none','al bajar la cantidad a 3 el aviso se va');
+
+  console.log('6) Cantidad a entregar escrita a mano (V6.20; antes solo con + y −)');
+  const q0='#eq-form-wrap input[data-qty]';
+  ok(await p.$eval(q0,el=>el.tagName==='INPUT'&&el.value==='3'),'la cantidad es un campo editable (muestra 3)');
+  await p.click(q0,{clickCount:3}); await p.keyboard.type('12');
+  let st=await p.$eval(q0,el=>({v:el.value,q:el.dataset.qty,falta:el.parentElement.parentElement.querySelector('[data-falta]').textContent}));
+  ok(st.v==='12'&&st.q==='12'&&st.falta.includes('ajuste de +9'),'al escribir 12 se toma 12 y el aviso se actualiza al instante (+9)');
+  await p.click(q0,{clickCount:3}); await p.keyboard.press('Backspace');
+  ok(await p.$eval(q0,el=>el.value===''&&el.dataset.qty==='0'),'se puede borrar todo para escribir otro número (vacío mientras se escribe)');
+  await p.keyboard.press('Enter');
+  ok(await p.$eval(q0,el=>el.value==='0'),'con Enter, vacío queda en 0');
+  await p.click(q0,{clickCount:3}); await p.keyboard.type('007');
+  await p.evaluate(()=>document.activeElement.blur());
+  ok(await p.$eval(q0,el=>el.value==='7'&&el.dataset.qty==='7'),'"007" queda en 7');
+  await p.evaluate(()=>{ const b=document.querySelector('#eq-form-wrap button[data-delta="+1"]'); b.click(); });
+  ok(await p.$eval(q0,el=>el.value==='8'),'los + y − siguen funcionando desde lo escrito (7 → 8)');
+  await p.click(q0,{clickCount:3}); await p.keyboard.type('99999');
+  ok(await p.$eval(q0,el=>Number(el.value)<=9999),'no pasa del máximo');
+  // Escribir y confirmar SIN salir del campo: se usa lo escrito
+  const q1='#eq-form-wrap input[data-id="gs"]';
+  await p.click(q1,{clickCount:3}); await p.keyboard.type('4');
+  await p.click(q0,{clickCount:3}); await p.keyboard.type('6');
+  await p.screenshot({path:path.join(OUT,'entrega-cantidad-manual.png')});
+  const qm=await p.evaluate(()=>{ confirmarEqModal(); return _eqQtyMap; });
+  ok(qm.ac===6&&qm.gs===4,'al confirmar se entregan las cantidades escritas (Accesorio 6, Gasa 4)');
   ok(!errores.length,'sin errores en la página'+(errores.length?': '+errores.join(' | '):''));
   console.log(`\n${pass} PASS · ${fail} FAIL`);await browser.close();process.exitCode=fail?1:0;
 })().catch(e=>{console.error('ERROR',e);process.exit(1);});
